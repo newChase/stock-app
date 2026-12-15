@@ -8,13 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
+import { exec } from 'node:child_process';
 
 const require = createRequire(import.meta.url);
 const { fundAdjust } = require('../site/scorer.js');
 const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'site');
 const OUT = path.join(SITE, 'data.json');
-const BATCH = 300;                     // WeStock CLI 实测 300 只/次全部成功（asfund ≈8s，chip ≈7s）
+const BATCH = Math.max(50, +(process.env.FLOW_BATCH || 300));             // WeStock CLI 实测 300 只/次全部成功（asfund ≈8s，chip ≈7s）
+const CONCURRENCY = Math.max(1, +(process.env.FLOW_CONCURRENCY || 3));  // 同时处理的批次数（每批内部 asfund / chip 也并行）
 const WS_PKG = 'westock-data-clawhub@1.0.4';
 const limitArg = process.argv.indexOf('--limit');
 const LIMIT = limitArg > 0 ? +process.argv[limitArg + 1] : 0;
@@ -23,7 +24,10 @@ const wsSym = c => (c[0] === '6' ? 'sh' : (c[0] === '4' || c[0] === '8' || c[0] 
 const SYM_RE = /^[a-z]{2}\d{6}$/;
 
 function runWestock(args) {
-  return execSync(`npx -y ${WS_PKG} ${args.join(' ')}`, { encoding: 'utf8', timeout: 180000, maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  return new Promise((resolve, reject) => {
+    exec(`npx -y ${WS_PKG} ${args.join(' ')}`, { encoding: 'utf8', timeout: 180000, maxBuffer: 512 * 1024 * 1024 },
+      (err, stdout) => { if (err) reject(err); else resolve(stdout); });
+  });
 }
 function tableLines(out) {
   return out.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith('|') && !/^[|\s:\-]+$/.test(l));
@@ -90,29 +94,59 @@ if (REAPPLY) {
   flowOk = d.stocks.filter(r => r.mf != null).length; chipOk = d.stocks.filter(r => r.pr != null).length;
   console.log(`仅重算资金筹码调整（不重新拉取）：已有资金流 ${flowOk} 只、筹码 ${chipOk} 只`);
 } else {
-  console.log(`拉取主力资金与筹码：${todo.length} 只，每批 ${BATCH} 只…`);
-  for (let i = 0; i < todo.length; i += BATCH) {
-    const batch = todo.slice(i, i + BATCH); const codes = batch.map(r => wsSym(r.c)).join(',');
-    let f = null;
-    for (let a = 0; a < 3 && !f; a++) {
-      try { const res = parseAsfund(runWestock(['asfund', codes])); if (Object.keys(res).length) f = res; } catch (e) { console.warn(`  asfund 批次 ${i / BATCH + 1} 第 ${a + 1} 次失败: ${String(e.message).split('\n')[0]}`); }
+  console.log(`拉取主力资金与筹码：${todo.length} 只，每批 ${BATCH} 只，并发 ${CONCURRENCY} 批…`);
+  const fetchOne = async (cmd, codes, label) => {
+    const parse = cmd === 'asfund' ? parseAsfund : parseChip;
+    for (let a = 0; a < 3; a++) {
+      try {
+        const res = parse(await runWestock([cmd, codes]));
+        if (Object.keys(res).length) return res;
+      } catch (e) { console.warn(`  ${cmd} ${label} 第 ${a + 1} 次失败: ${String(e.message).split('\n')[0]}`); }
     }
-    if (f) for (const r of batch) {
+    return null;
+  };
+  const applyFund = (batch, f) => {
+    if (!f) return;
+    for (const r of batch) {
       const x = f[r.c]; if (!x) continue;
       r.mf = x.mf;
       for (const k of ['mf5', 'mf10', 'mf20', 'jf']) { if (x[k] != null) r[k] = x[k]; else delete r[k]; }
       flowOk++;
     }
-    let c = null;
-    for (let a = 0; a < 3 && !c; a++) {
-      try { const res = parseChip(runWestock(['chip', codes])); if (Object.keys(res).length) c = res; } catch (e) { console.warn(`  chip 批次 ${i / BATCH + 1} 第 ${a + 1} 次失败: ${String(e.message).split('\n')[0]}`); }
-    }
-    if (c) for (const r of batch) {
+  };
+  const applyChip = (batch, c) => {
+    if (!c) return;
+    for (const r of batch) {
       const x = c[r.c]; if (!x) continue;
       for (const k of ['pr', 'ac', 'c90', 'c70']) { if (x[k] != null) r[k] = x[k]; else delete r[k]; }
       chipOk++;
     }
-    console.log(`  ${Math.min(i + BATCH, todo.length)}/${todo.length}  资金 ${flowOk} · 筹码 ${chipOk}  ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  };
+  const batches = [];
+  for (let i = 0; i < todo.length; i += BATCH) batches.push(todo.slice(i, i + BATCH));
+  let finished = 0, printed = 0;
+  if (batches.length) {
+    // 第一批的 asfund 先单独跑：npx 首次运行要下载包，避免多个 npx 并发写缓存目录冲突
+    const b0 = batches[0], codes0 = b0.map(r => wsSym(r.c)).join(','), lab0 = `批次 1/${batches.length}`;
+    const f0 = await fetchOne('asfund', codes0, lab0);
+    const all = batches.map((batch, bi) => ({ batch, bi, preFund: bi === 0 ? f0 : undefined }));
+    let cursor = 0;
+    const work = async ({ batch, bi, preFund }) => {
+      const codes = batch.map(r => wsSym(r.c)).join(','), label = `批次 ${bi + 1}/${batches.length}`;
+      const pFund = preFund !== undefined ? Promise.resolve(preFund) : fetchOne('asfund', codes, label);
+      const [f, c] = await Promise.all([pFund, fetchOne('chip', codes, label)]);
+      applyFund(batch, f); applyChip(batch, c);
+      finished += batch.length;
+      const n = Math.min(finished, todo.length);
+      if (n - printed >= BATCH || n === todo.length) {
+        printed = n;
+        console.log(`  ${n}/${todo.length}  资金 ${flowOk} · 筹码 ${chipOk}  ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+      }
+    };
+    const workers = Array.from({ length: Math.min(CONCURRENCY, all.length) }, async () => {
+      while (cursor < all.length) await work(all[cursor++]);
+    });
+    await Promise.all(workers);
   }
   if (!flowOk && !chipOk) { console.error('资金流/筹码全部拉取失败，未修改 data.json'); process.exit(1); }
 }

@@ -24,6 +24,11 @@ jobs:
         with:
           node-version: 22
       - name: 拉取全市场日线并评分
+        env:
+          SCAN_CONCURRENCY: '8'
+          SCAN_SLEEP: '20'
+          SCAN_WAIT_TRIES: '15'
+          FLOW_CONCURRENCY: '4'
         run: node scripts/scan.mjs
       - name: 检查结果非空
         run: node -e "const d=require('./site/data.json'); if(!d.total||d.total<3000) { console.error('扫描结果异常', d.total); process.exit(1) }"

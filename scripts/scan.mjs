@@ -17,7 +17,9 @@ const limitArg = process.argv.indexOf('--limit');
 const LIMIT = limitArg > 0 ? +process.argv[limitArg + 1] : 0;
 
 const KLINE_BARS = 640;      // 日线根数；周线由日线合成，不再单独请求
-const CONCURRENCY = 4;
+const CONCURRENCY = Math.max(1, +(process.env.SCAN_CONCURRENCY || 4));
+const SLEEP_MS = Math.max(0, +(process.env.SCAN_SLEEP || 60));   // 每只股票请求后的间隔（GitHub Actions 可调小）
+const WAIT_TRIES = Math.max(1, +(process.env.SCAN_WAIT_TRIES || 120));   // 开跑前等待接口限流恢复的最多次数（每次 8s）
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- 1. 股票池：枚举代码段，批量行情接口过滤出真实存在的股票 ----------
@@ -62,7 +64,7 @@ let blockedUntil = 0, hostIdx = 0, blockStrikes = 0;
 
 // 开跑前先等接口限流解除（上一次批量扫描后通常会限流几分钟）
 async function waitForApi() {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < WAIT_TRIES; i++) {
     try {
       const res = await fetch(`${HOSTS[0]}?param=sh600519,day,,,5,qfq`, { signal: AbortSignal.timeout(10000) });
       const text = await res.text();
@@ -142,7 +144,7 @@ async function worker() {
     const s = scoreStock(dk, toWeekly(dk));
     if (s) { const totalBars = dk.length; const recent = dk.slice(-KEEP_BARS); for (const d of recent) allDates.add(d.date); results.push({ ...info, last, dk: recent, totalBars, s }); }
     if (Date.now() - lastLog > 3000) { lastLog = Date.now(); console.log(`  ${done}/${universe.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s  host=${hostIdx % HOSTS.length} blocked=${blockedUntil > Date.now()}`); }
-    await sleep(60);
+    await sleep(SLEEP_MS);
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
