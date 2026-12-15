@@ -17,7 +17,7 @@
 - `start-public.cmd` **一键**：必要时自动更新数据 → 起本机服务（含实时扫描接口）→ 生成公网链接
 - `update-data.cmd` **一键**：只更新全市场评分数据
 - `src/` 页面拼装片段（仅开发用）
-- `.github/workflows/deploy.yml` 每个交易日 15:40 / 17:10（北京时间）自动扫描并发布到 GitHub Pages
+- `.github/workflows/deploy.yml` 每个交易日 09:00 / 14:35 / 15:30（北京时间）自动扫描并发布到 GitHub Pages
 
 ## 手机不在同一 Wi-Fi 下访问
 
@@ -38,7 +38,7 @@
 2. 仓库 Settings → Pages → Build and deployment → Source 选 **GitHub Actions**。
 3. 仓库 Actions 页 → 「每日收盘后全市场选股」→ Run workflow 手动跑一次。
 4. 完成后地址为 `https://<你的用户名>.github.io/<仓库名>/`，手机浏览器打开后可「添加到主屏幕」。
-5. 之后每个交易日 15:40、17:10（北京时间）自动更新，无需任何人工操作。
+5. 之后每个交易日 09:00、14:35、15:30（北京时间）自动更新，无需任何人工操作（GitHub 定时任务在整点高峰期可能延迟几分钟到十几分钟）。
 
 > 若 Actions 扫描失败（GitHub 服务器 IP 被腾讯接口拦截），在自己电脑运行 `update-data.cmd` 后把 `site/data.json` 重新提交推送即可。
 
