@@ -1,0 +1,7 @@
+# 以下两个由 GitHub Actions 每次扫描时自动生成并随 Pages 部署，不需要提交进仓库
+site/kline/
+site/data.json
+tools/
+templates/
+src/
+*.bak*.json

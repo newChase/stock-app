@@ -1,0 +1,130 @@
+// 资金流/筹码补充：用腾讯自选股 WeStock CLI 批量拉取
+//   asfund（主力资金：今日 / 5 / 10 / 20 日主力净流入、超大单净流入）
+//   chip（筹码：获利盘比例、平均成本、90% / 70% 集中度）
+// 写入 site/data.json 的 mf/mf5/mf10/mf20/jf/pr/ac/c90/c70 字段，并应用「资金筹码调整」
+// （site/scorer.js → fundAdjust；调整前分数备份在 b，重复运行不会叠加）
+// 用法: node scripts/flow.mjs [--limit N]   （--limit 仅用于调试）
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { execSync } from 'node:child_process';
+
+const require = createRequire(import.meta.url);
+const { fundAdjust } = require('../site/scorer.js');
+const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'site');
+const OUT = path.join(SITE, 'data.json');
+const BATCH = 300;                     // WeStock CLI 实测 300 只/次全部成功（asfund ≈8s，chip ≈7s）
+const WS_PKG = 'westock-data-clawhub@1.0.4';
+const limitArg = process.argv.indexOf('--limit');
+const LIMIT = limitArg > 0 ? +process.argv[limitArg + 1] : 0;
+const r2 = x => Math.round(x * 100) / 100;
+const wsSym = c => (c[0] === '6' ? 'sh' : (c[0] === '4' || c[0] === '8' || c[0] === '9') ? 'bj' : 'sz') + c;
+const SYM_RE = /^[a-z]{2}\d{6}$/;
+
+function runWestock(args) {
+  return execSync(`npx -y ${WS_PKG} ${args.join(' ')}`, { encoding: 'utf8', timeout: 180000, maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+}
+function tableLines(out) {
+  return out.split(/\r?\n/).map(l => l.trim()).filter(l => l.startsWith('|') && !/^[|\s:\-]+$/.test(l));
+}
+function parseAsfund(out) {
+  const lines = tableLines(out); if (lines.length < 2) return {};
+  const hdr = lines[0].split('|').slice(1, -1).map(s => s.trim());
+  const iSym = hdr.indexOf('symbol'), iMain = hdr.indexOf('MainNetFlow'), i5 = hdr.indexOf('MainNetFlow5D'),
+        i10 = hdr.indexOf('MainNetFlow10D'), i20 = hdr.indexOf('MainNetFlow20D'), iJum = hdr.indexOf('JumboNetFlow');
+  if (iSym < 0 || iMain < 0) return {};
+  const yi = s => { const v = parseFloat(s); return isFinite(v) ? Math.round(v / 1e6) / 100 : null; };   // 元 → 亿元(2位小数)
+  const res = {};
+  for (const line of lines.slice(1)) {
+    const v = line.split('|').slice(1, -1).map(s => s.trim());
+    if (v.length !== hdr.length) continue;
+    const sym = v[iSym]; if (!SYM_RE.test(sym)) continue;
+    const mf = yi(v[iMain]); if (mf == null) continue;
+    res[sym.slice(2)] = { mf, mf5: yi(v[i5]), mf10: yi(v[i10]), mf20: yi(v[i20]), jf: yi(v[iJum]) };
+  }
+  return res;
+}
+function parseChip(out) {
+  const lines = tableLines(out); if (lines.length < 2) return {};
+  const hdr = lines[0].split('|').slice(1, -1).map(s => s.trim());
+  const res = {};
+  // 批量输出是"每只股票一组列"的超宽表：表头形如 sh600519.code | sh600519.name | ... | sz000001.code | ...
+  // 每一行只有属于自己那组列有值，其余组是 "-"
+  const groups = []; let cur = null;
+  hdr.forEach((h, j) => { const m = h.match(/^(.+)\.([A-Za-z0-9]+)$/); if (!m) return; if (m[2] === 'code') { cur = {}; groups.push(cur); } if (cur) cur[m[2]] = j; });
+  if (groups.length) {
+    for (const line of lines.slice(1)) {
+      const v = line.split('|').slice(1, -1).map(s => s.trim());
+      if (v.length !== hdr.length) continue;
+      for (const g of groups) {
+        const sym = g.code != null ? v[g.code] : ''; if (!SYM_RE.test(sym)) continue;
+        const num = f => { const j = g[f]; if (j == null) return null; const x = parseFloat(v[j]); return isFinite(x) ? r2(x) : null; };
+        const pr = num('chipProfitRate'), ac = num('chipAvgCost');
+        if (pr == null && ac == null) continue;
+        res[sym.slice(2)] = { pr, ac, c90: num('chipConcentration90'), c70: num('chipConcentration70') };
+      }
+    }
+    return res;
+  }
+  // 只有 1 只股票时 CLI 输出普通表（表头无 <sym>. 前缀）
+  const iSym = hdr.indexOf('code'), iPr = hdr.indexOf('chipProfitRate'), iAc = hdr.indexOf('chipAvgCost'),
+        i90 = hdr.indexOf('chipConcentration90'), i70 = hdr.indexOf('chipConcentration70');
+  if (iSym >= 0 && iPr >= 0) {
+    for (const line of lines.slice(1)) {
+      const v = line.split('|').slice(1, -1).map(s => s.trim());
+      if (v.length !== hdr.length || !SYM_RE.test(v[iSym])) continue;
+      const num = j => { const x = parseFloat(v[j]); return isFinite(x) ? r2(x) : null; };
+      res[v[iSym].slice(2)] = { pr: num(iPr), ac: num(iAc), c90: i90 >= 0 ? num(i90) : null, c70: i70 >= 0 ? num(i70) : null };
+    }
+  }
+  return res;
+}
+
+const d = JSON.parse(fs.readFileSync(OUT, 'utf8'));
+const todo = LIMIT ? d.stocks.slice(0, LIMIT) : d.stocks;
+const REAPPLY = process.argv.includes('--reapply');   // 不联网，只用已有字段重算资金筹码调整（调了 FUND 常量后用）
+let flowOk = 0, chipOk = 0;
+const t0 = Date.now();
+if (REAPPLY) {
+  flowOk = d.stocks.filter(r => r.mf != null).length; chipOk = d.stocks.filter(r => r.pr != null).length;
+  console.log(`仅重算资金筹码调整（不重新拉取）：已有资金流 ${flowOk} 只、筹码 ${chipOk} 只`);
+} else {
+  console.log(`拉取主力资金与筹码：${todo.length} 只，每批 ${BATCH} 只…`);
+  for (let i = 0; i < todo.length; i += BATCH) {
+    const batch = todo.slice(i, i + BATCH); const codes = batch.map(r => wsSym(r.c)).join(',');
+    let f = null;
+    for (let a = 0; a < 3 && !f; a++) {
+      try { const res = parseAsfund(runWestock(['asfund', codes])); if (Object.keys(res).length) f = res; } catch (e) { console.warn(`  asfund 批次 ${i / BATCH + 1} 第 ${a + 1} 次失败: ${String(e.message).split('\n')[0]}`); }
+    }
+    if (f) for (const r of batch) {
+      const x = f[r.c]; if (!x) continue;
+      r.mf = x.mf;
+      for (const k of ['mf5', 'mf10', 'mf20', 'jf']) { if (x[k] != null) r[k] = x[k]; else delete r[k]; }
+      flowOk++;
+    }
+    let c = null;
+    for (let a = 0; a < 3 && !c; a++) {
+      try { const res = parseChip(runWestock(['chip', codes])); if (Object.keys(res).length) c = res; } catch (e) { console.warn(`  chip 批次 ${i / BATCH + 1} 第 ${a + 1} 次失败: ${String(e.message).split('\n')[0]}`); }
+    }
+    if (c) for (const r of batch) {
+      const x = c[r.c]; if (!x) continue;
+      for (const k of ['pr', 'ac', 'c90', 'c70']) { if (x[k] != null) r[k] = x[k]; else delete r[k]; }
+      chipOk++;
+    }
+    console.log(`  ${Math.min(i + BATCH, todo.length)}/${todo.length}  资金 ${flowOk} · 筹码 ${chipOk}  ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  }
+  if (!flowOk && !chipOk) { console.error('资金流/筹码全部拉取失败，未修改 data.json'); process.exit(1); }
+}
+
+// 应用/更新「资金筹码调整」：base = 调整前分数（b 备份），重复运行不会叠加；base 为 0（含一票否决）的策略保持 0
+let adjN = 0; const dist = {};
+for (const r of d.stocks) {
+  const base = r.b || r.s;
+  const adj = fundAdjust(r).adj;
+  if (adj) { r.b = base; r.fa = adj; r.s = base.map(v => v > 0 ? Math.max(0, Math.min(100, v + adj)) : 0); adjN++; dist[adj] = (dist[adj] || 0) + 1; }
+  else if (r.b || r.fa != null) { r.s = base.map(v => Math.max(0, Math.min(100, v))); delete r.b; delete r.fa; }
+}
+d.flowAt = new Date().toISOString();
+fs.writeFileSync(OUT, JSON.stringify(d));
+console.log(`完成: 资金流 ${flowOk}/${todo.length} 只, 筹码 ${chipOk}/${todo.length} 只, 调整 ${adjN} 只 ${JSON.stringify(dist)}, 用时 ${((Date.now() - t0) / 1000).toFixed(0)}s`);

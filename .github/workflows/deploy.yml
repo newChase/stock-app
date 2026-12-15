@@ -1,0 +1,42 @@
+name: 每日收盘后全市场选股
+
+on:
+  schedule:
+    - cron: '40 7 * * 1-5'   # 北京时间 15:40（周一至周五，收盘后）
+    - cron: '10 9 * * 1-5'   # 北京时间 17:10 补跑一次（防数据延迟）
+  workflow_dispatch:          # 也可以在 Actions 页面手动触发
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 拉取全市场日线并评分
+        run: node scripts/scan.mjs
+      - name: 检查结果非空
+        run: node -e "const d=require('./site/data.json'); if(!d.total||d.total<3000) { console.error('扫描结果异常', d.total); process.exit(1) }"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: scan
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
