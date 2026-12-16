@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 同步最新代码
+        run: |
+          git fetch origin main
+          git checkout -B main origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -44,10 +48,24 @@ jobs:
               echo "复盘记录无变化"
             else
               git commit -m "复盘记录更新 $(TZ=Asia/Shanghai date +%F)"
-              git pull --rebase --autostash origin main || true
-              git push origin HEAD:main || echo "推送复盘记录失败（不阻塞发布）"
+              if git pull --rebase origin main; then
+                git push origin HEAD:main || echo "推送复盘记录失败（不阻塞发布）"
+              else
+                git rebase --abort 2>/dev/null || true
+                git checkout HEAD -- site/review.json 2>/dev/null || true
+                echo "远端有新提交导致合并冲突，本次跳过提交（不阻塞发布）"
+              fi
             fi
           fi
+      - name: 校验复盘记录未被冲突标记污染
+        run: |
+          node -e "
+          const fs=require('fs'),cp=require('child_process');
+          const p='site/review.json';
+          if(fs.existsSync(p)){
+            try{JSON.parse(fs.readFileSync(p,'utf8'))}
+            catch(e){console.error('review.json 损坏，恢复为仓库版本');cp.execSync('git checkout HEAD -- '+p);}
+          }"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
