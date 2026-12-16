@@ -66,6 +66,8 @@ function calcMACD(closes){
   return {dif,dea,hist};
 }
 const MACD_NEAR_PCT=0.2;   // 假金叉/假死叉"即将交叉"的阈值：|DIF−DEA| 占股价 ≤0.2%
+// B1/B2 经验门槛：高分 B1 必须 J<10；B2 = B1 买点次日、当天阳线涨幅 ≥3.8%；不满足封顶 CAP 分
+const B12 = { B1_MAX_J: 10, B2_MIN_GAIN: 3.8, PREV_B1_MIN: 50, CAP: 35 };
 // 按「MACD三种用法.md → 评分应用」表逐项判定，返回 {adj, sig:[{code,label,v}], dif, dea, hist}
 function macdSignals(dk){
   const n=dk.length; if(n<60) return null;
@@ -373,48 +375,60 @@ function scoreStock(dk, wk){
   const reasons=[];
   let score=0;
 
-  // --- B1 score (100pt scale) ---
-  let b1=0, b1reasons=[], b1Vetoed=false;
-  // J value (13pt)
-  if(latestJ<0){b1+=13;b1reasons.push({t:'J值为负('+latestJ.toFixed(1)+')',v:+13});}
-  else if(latestJ<=13){b1+=8;b1reasons.push({t:'J值≤13('+latestJ.toFixed(1)+')',v:+8});}
-  else if(latestJ<=15){b1-=5;b1reasons.push({t:'J值13-15('+latestJ.toFixed(1)+')',v:-5});}
-  else{b1-=15;b1reasons.push({t:'J值>15('+latestJ.toFixed(1)+')',v:-15});}
-  // Volume shrink (20pt)
-  const maxVol20=Math.max(...vols.slice(n-21,n-1));
-  const shrinkRatio=maxVol20>0?lv/maxVol20:1;
-  if(shrinkRatio<0.33){b1+=20;b1reasons.push({t:'极致缩量('+Math.round(shrinkRatio*100)+'%)',v:+20});}
-  else if(shrinkRatio<0.5){b1+=15;b1reasons.push({t:'明显缩量('+Math.round(shrinkRatio*100)+'%)',v:+15});}
-  else if(shrinkRatio<0.7){b1+=8;b1reasons.push({t:'有所缩量('+Math.round(shrinkRatio*100)+'%)',v:+8});}
-  else{b1-=10;b1reasons.push({t:'未缩量('+Math.round(shrinkRatio*100)+'%)',v:-10});}
-  // Amplitude (12pt)
-  if(amplitude<=7){b1+=12;b1reasons.push({t:'振幅≤7%('+amplitude.toFixed(1)+'%)',v:+12});}
-  else{b1-=10;b1reasons.push({t:'振幅>7%('+amplitude.toFixed(1)+'%)',v:-10});}
-  // Change range (12pt)
-  if(chgPct>=-2&&chgPct<=1.8){b1+=12;b1reasons.push({t:'涨幅在区间内('+chgPct.toFixed(1)+'%)',v:+12});}
-  else{b1-=10;b1reasons.push({t:'涨幅超出区间('+chgPct.toFixed(1)+'%)',v:-10});}
-  // White > yellow (8pt)
-  if(whiteAboveYellow){b1+=8;b1reasons.push({t:'白线>黄线',v:+8});}
-  else{b1-=10;b1reasons.push({t:'白线<黄线',v:-10});}
-  // Weekly position bonus (15pt)
-  if(weekPos==='白线之上'){b1+=15;b1reasons.push({t:'周线白线之上',v:+15});}
-  else if(weekPos==='黄线之上'){b1+=8;b1reasons.push({t:'周线黄线之上',v:+8});}
-  else if(weekPos==='黄线之下'){b1-=10;b1reasons.push({t:'周线黄线之下',v:-10});}
-  // Check for big yin before (veto)
-  const recentVols=vols.slice(n-6,n-1), recentCloses=closes.slice(n-6,n-1), recentOpens=dk.slice(n-6,n-1).map(d=>d.open);
-  for(let i=0;i<recentVols.length;i++){
-    if(recentCloses[i]<recentOpens[i]&&recentVols[i]>avg20Vol*1.5){
-      b1=-999;b1Vetoed=true;b1reasons.push({t:'近期出现放量大阴线(一票否决)',v:-999}); break;
+  // B1 打分函数：可按任意交易日 idx 计算（今日 B1 / 用于 B2 判断的"前一日是否 B1 买点"）
+  const opens=dk.map(d=>d.open);
+  const evalB1=(idx, wp)=>{
+    const reasons=[]; let s=0;
+    const j=J[idx];
+    if(j<0){s+=13;reasons.push({t:'J值为负('+j.toFixed(1)+')',v:+13});}
+    else if(j<10){s+=13;reasons.push({t:'J值<10('+j.toFixed(1)+')',v:+13});}
+    else if(j<=13){s+=8;reasons.push({t:'J值10-13('+j.toFixed(1)+')',v:+8});}
+    else if(j<=15){s-=5;reasons.push({t:'J值13-15('+j.toFixed(1)+')',v:-5});}
+    else{s-=15;reasons.push({t:'J值>15('+j.toFixed(1)+')',v:-15});}
+    const maxV=Math.max(...vols.slice(Math.max(0,idx-20), idx));
+    const sr=maxV>0?vols[idx]/maxV:1;
+    if(sr<0.33){s+=20;reasons.push({t:'极致缩量('+Math.round(sr*100)+'%)',v:+20});}
+    else if(sr<0.5){s+=15;reasons.push({t:'明显缩量('+Math.round(sr*100)+'%)',v:+15});}
+    else if(sr<0.7){s+=8;reasons.push({t:'有所缩量('+Math.round(sr*100)+'%)',v:+8});}
+    else{s-=10;reasons.push({t:'未缩量('+Math.round(sr*100)+'%)',v:-10});}
+    const amp=(highs[idx]-lows[idx])/lows[idx]*100;
+    if(amp<=7){s+=12;reasons.push({t:'振幅≤7%('+amp.toFixed(1)+'%)',v:+12});}
+    else{s-=10;reasons.push({t:'振幅>7%('+amp.toFixed(1)+'%)',v:-10});}
+    const cp=idx>0?(closes[idx]-closes[idx-1])/closes[idx-1]*100:0;
+    if(cp>=-2&&cp<=1.8){s+=12;reasons.push({t:'涨幅在区间内('+cp.toFixed(1)+'%)',v:+12});}
+    else{s-=10;reasons.push({t:'涨幅超出区间('+cp.toFixed(1)+'%)',v:-10});}
+    const way=zxbx[idx]!=null&&zxhx[idx]!=null&&zxbx[idx]>zxhx[idx];
+    if(way){s+=8;reasons.push({t:'白线>黄线',v:+8});}
+    else{s-=10;reasons.push({t:'白线<黄线',v:-10});}
+    if(wp==='白线之上'){s+=15;reasons.push({t:'周线白线之上',v:+15});}
+    else if(wp==='黄线之上'){s+=8;reasons.push({t:'周线黄线之上',v:+8});}
+    else if(wp==='黄线之下'){s-=10;reasons.push({t:'周线黄线之下',v:-10});}
+    // 前 5 个交易日出现放量大阴线 → 一票否决
+    const av20=vols.slice(idx-20, idx).reduce((a,b)=>a+b,0)/20;
+    let vetoed=false;
+    for(let k=Math.max(1,idx-5); k<=idx-1; k++){
+      if(closes[k]<opens[k]&&vols[k]>av20*1.5){ vetoed=true; break; }
     }
-  }
-  let b1Final=Math.max(0,Math.min(100,b1));
+    if(vetoed){ s=-999; reasons.push({t:'近期出现放量大阴线(一票否决)',v:-999}); }
+    return { score:vetoed?0:Math.max(0,Math.min(100,s)), vetoed, reasons, j };
+  };
+
+  // --- B1 score (100pt scale) ---
+  const b1cur=evalB1(n-1, weekPos);
+  const b1reasons=b1cur.reasons;
+  const b1Vetoed=b1cur.vetoed;
+  let b1Final=b1cur.score;
 
   // --- B2 score ---
-  let b2=0, b2reasons=[];
-  // Requires big yang after b1 logic: check today's candle
+  let b2=0; const b2reasons=[];
   const isYang=lc>=dk[n-1].open;
-  if(isYang&&chgPct>=4){b2+=30;b2reasons.push({t:'放量阳线涨幅≥4%('+chgPct.toFixed(1)+'%)',v:+30});}
-  else if(isYang&&chgPct>=2){b2+=15;b2reasons.push({t:'阳线涨幅2-4%('+chgPct.toFixed(1)+'%)',v:+15});}
+  // 经验规则：B2 = B1 买点的次日，当天阳线涨幅 ≥3.8%
+  const prevB1=evalB1(n-2, weekPos);
+  const prevB1Valid=!prevB1.vetoed && prevB1.j < B12.B1_MAX_J && prevB1.score >= B12.PREV_B1_MIN;
+  const b2Core=isYang && chgPct>=B12.B2_MIN_GAIN && prevB1Valid;
+  if(b2Core){b2+=30;b2reasons.push({t:'B1次日阳线涨幅≥'+B12.B2_MIN_GAIN+'%('+chgPct.toFixed(1)+'%)',v:+30});}
+  else if(isYang&&chgPct>=B12.B2_MIN_GAIN){b2+=12;b2reasons.push({t:'阳线涨幅≥'+B12.B2_MIN_GAIN+'%但前一日非B1买点('+chgPct.toFixed(1)+'%)',v:+12});}
+  else if(isYang&&chgPct>=2){b2+=10;b2reasons.push({t:'阳线涨幅2-'+B12.B2_MIN_GAIN+'%('+chgPct.toFixed(1)+'%)',v:+10});}
   else{b2-=20;b2reasons.push({t:'未出现有效B2阳线',v:-20});}
   if(volRatio>=2){b2+=18;b2reasons.push({t:'倍量柱('+volRatio.toFixed(1)+'x)',v:+18});}
   else if(volRatio>=1.5){b2+=12;b2reasons.push({t:'放量('+volRatio.toFixed(1)+'x)',v:+12});}
@@ -429,7 +443,11 @@ function scoreStock(dk, wk){
   else{b2-=10;b2reasons.push({t:'白线<黄线',v:-10});}
   if(weekPos==='白线之上'){b2+=10;b2reasons.push({t:'周线白线之上',v:+10});}
   else if(weekPos==='黄线之上'){b2+=5;b2reasons.push({t:'周线黄线之上',v:+5});}
-  if(b1Final>=50){b2+=7;b2reasons.push({t:'有效B1先行',v:+7});}
+  if(prevB1Valid){b2+=10;b2reasons.push({t:'前一日为B1买点('+prevB1.score+'分, J='+prevB1.j.toFixed(1)+')',v:+10});}
+  else{
+    const why=prevB1.vetoed?'放量大阴线否决':(prevB1.j>=B12.B1_MAX_J?'J='+prevB1.j.toFixed(1)+'≥10':'得分'+prevB1.score);
+    b2-=10;b2reasons.push({t:'前一日非B1买点('+why+')',v:-10});
+  }
   let b2Final=Math.max(0,Math.min(100,b2));
 
   // --- B3 score ---
@@ -503,6 +521,17 @@ function scoreStock(dk, wk){
   if(ms&&ms.sig.length){
     const ap=(fin,vetoed)=>vetoed?0:Math.max(0,Math.min(100,fin+macdAdj));
     b1Final=ap(b1Final,b1Vetoed); b2Final=ap(b2Final,false); b3Final=ap(b3Final,false);
+  }
+
+  // --- 经验门槛（用户 2026-12-16 确认）：高分 B1 必须 J<10；高分 B2 必须 = B1 买点次日、当天阳线涨幅 ≥3.8% ---
+  // 不满足时封顶 B12.CAP=35 分（低于默认筛选线 60；后续资金筹码最多 +23 也到不了 60）
+  if(!b1Vetoed && latestJ>=B12.B1_MAX_J && b1Final>B12.CAP){
+    b1reasons.push({t:'J值≥10（高分B1要求J<10，封顶'+B12.CAP+'分）',v:B12.CAP-b1Final});
+    b1Final=B12.CAP;
+  }
+  if(!b2Core && b2Final>B12.CAP){
+    b2reasons.push({t:'非B1次日+涨幅≥'+B12.B2_MIN_GAIN+'%（封顶'+B12.CAP+'分）',v:B12.CAP-b2Final});
+    b2Final=B12.CAP;
   }
 
   // --- 主力出货六种方式：HIGH 一票否决（全部策略 0 分）；MEDIUM 每条 −30（全部策略，叠加封底 0）---
