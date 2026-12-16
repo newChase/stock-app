@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write     # 需要把复盘记录 site/review.json 提交回仓库
+  actions: write      # 需要删除历史运行记录（只保留最新一次）
   pages: write
   id-token: write
 
@@ -51,6 +52,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      - name: 清理历史运行记录（只保留本次）
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh run list --repo "${{ github.repository }}" --workflow deploy.yml --status completed --limit 100 --json databaseId --jq '.[] | select(.databaseId != ${{ github.run_id }}) | .databaseId')
+          for id in $ids; do
+            gh run delete "$id" --repo "${{ github.repository }}" && echo "已删除旧运行记录 $id"
+          done
+          echo "仅保留本次运行 #${{ github.run_number }}"
   deploy:
     needs: scan
     runs-on: ubuntu-latest
