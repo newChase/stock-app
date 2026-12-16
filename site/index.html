@@ -57,6 +57,17 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .scan-bar{display:flex;align-items:center;gap:8px;padding:0 12px 8px;flex-wrap:wrap}
 .scan-bar .btn:disabled{opacity:.6}
 .scan-status{font-size:11px;color:var(--muted);line-height:1.4;flex:1;min-width:140px}
+.rv-sec{margin:0 12px 10px}
+.rv-sec h3{font-size:13px;font-weight:600;margin:10px 2px 6px;display:flex;align-items:center;gap:6px}
+.rv-row{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:9px 12px;margin-bottom:8px;display:flex;align-items:center;gap:10px;cursor:pointer}
+.rv-row:active{opacity:.7}
+.rv-info{flex:1;min-width:0}
+.rv-name{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rv-meta{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.45}
+.rv-pct{font-size:16px;font-weight:700;text-align:right;white-space:nowrap}
+.rv-stat{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 2px}
+.rv-stat span{font-size:12px;padding:3px 9px;border-radius:14px;background:var(--bg3);border:1px solid var(--border);color:var(--muted)}
+.rv-empty{font-size:12px;color:var(--muted);padding:6px 4px 2px}
 .ri-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 /* score color */
 .sc-high{color:var(--green)} .sc-mid{color:var(--yellow)} .sc-low{color:var(--red)}
@@ -182,6 +193,13 @@ tr:last-child td{border:none}
   <div id="strat-content"></div>
 </div>
 
+<!-- ===== 复盘验证 ===== -->
+<div class="page" id="page-review">
+  <div class="hdr"><h1>📊 复盘验证</h1><span class="badge" id="review-badge" style="display:none"></span></div>
+  <div class="seg" id="review-seg"></div>
+  <div id="review-content"></div>
+</div>
+
 <!-- ===== 自选股 ===== -->
 <div class="page" id="page-watch">
   <div class="hdr"><h1>⭐ 自选股</h1></div>
@@ -201,6 +219,9 @@ tr:last-child td{border:none}
 <nav id="bottom-nav">
   <button class="nav-item active" data-page="pick" onclick="navTo('pick',this)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3,17 9,11 13,15 21,7"/><polyline points="15,7 21,7 21,13"/></svg>选股
+  </button>
+  <button class="nav-item" data-page="review" onclick="navTo('review',this)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>复盘
   </button>
   <button class="nav-item" data-page="search" onclick="navTo('search',this)">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>查询
@@ -286,8 +307,8 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=11"></script>
-<script src="templates-builtin.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="scorer.js?v=12"></script>
+<script src="templates-builtin.js?v=12"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

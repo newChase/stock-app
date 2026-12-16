@@ -221,3 +221,10 @@ if (!LIMIT && !process.env.SKIP_FLOW) {
     execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'flow.mjs')], { stdio: 'inherit', timeout: 30 * 60 * 1000 });
   } catch (e) { console.warn('资金流/筹码补充失败（不影响评分数据）:', e.message); }
 }
+
+// ---------- 5. 复盘验证：收盘后验证上一交易日评分 > 80 的股票，结果写入 site/review.json ----------
+if (!LIMIT) {
+  try {
+    execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'review.mjs')], { stdio: 'inherit', timeout: 60 * 1000 });
+  } catch (e) { console.warn('复盘验证失败（不影响评分数据）:', e.message); }
+}

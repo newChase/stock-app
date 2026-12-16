@@ -31,6 +31,7 @@ function navTo(page, el) {
   if (el) el.classList.add('active');
   if (page === 'pick') renderPick();
   if (page === 'search') doSearch();
+  if (page === 'review') renderReview();
   if (page === 'watch') renderWatch();
 }
 
@@ -825,6 +826,74 @@ function renderWatch() {
 }
 function removeWatch(code) { watchlist = watchlist.filter(w => w.code !== code); localStorage.setItem('watchlist2', JSON.stringify(watchlist)); renderWatch(); }
 
+// ===== 复盘验证（收盘后自动验证上一交易日各策略评分 > 80 的股票，数据来自 site/review.json） =====
+let REVIEW = null;
+let reviewStrat = 0;
+let reviewLoading = false;
+function loadReview() {
+  if (reviewLoading) return;
+  reviewLoading = true;
+  fetch('review.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { REVIEW = j || { minScore: 80, thr: { good: 0, bad: -5 }, pending: [], lists: {} }; })
+    .catch(() => { REVIEW = REVIEW || { minScore: 80, thr: { good: 0, bad: -5 }, pending: [], lists: {} }; })
+    .finally(() => { reviewLoading = false; if ($('page-review') && $('page-review').classList.contains('active')) renderReview(); });
+}
+function setReviewStrat(i) { reviewStrat = i; renderReview(); }
+function openReviewStock(c) {
+  if (DATA && DATA.stocks.some(r => r.c === c)) openDetail(c);
+  else showToast('该股票不在最新扫描结果中（可能停牌/退市）');
+}
+function renderReview() {
+  const seg = $('review-seg'), box = $('review-content'); if (!seg || !box) return;
+  seg.innerHTML = KEYS.map((k, i) => `<button class="btn btn-sm ${reviewStrat === i ? 'btn-primary' : 'btn-ghost'}" onclick="setReviewStrat(${i})">${k}</button>`).join('');
+  if (!REVIEW) {
+    box.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">加载复盘记录…</div></div>`;
+    loadReview();
+    return;
+  }
+  const k = KEYS[reviewStrat];
+  const L = (REVIEW.lists && REVIEW.lists[k]) || { good: [], watch: [], bad: [] };
+  const thr = REVIEW.thr || { good: 0, bad: -5 };
+  const minScore = REVIEW.minScore != null ? REVIEW.minScore : 80;
+  const avgOf = a => a.length ? a.reduce((s, e) => s + e.pct, 0) / a.length : null;
+  const fmtPct = (p, d) => (p > 0 ? '+' : '') + p.toFixed(d == null ? 2 : d) + '%';
+  const fmtAvg = v => v == null ? '—' : fmtPct(v);
+  const badge = $('review-badge');
+  if (badge) {
+    let all = 0;
+    for (const kk of KEYS) { const l = (REVIEW.lists && REVIEW.lists[kk]) || {}; all += (l.good || []).length + (l.watch || []).length + (l.bad || []).length; }
+    badge.style.display = all ? '' : 'none'; badge.textContent = `已验证 ${all} 条`;
+  }
+  const pend = (REVIEW.pending || []).slice(-1)[0];
+  const pendN = pend ? KEYS.reduce((s, kk) => s + ((pend.picks && pend.picks[kk]) || []).length, 0) : 0;
+  const statsHtml = `<div class="card" style="margin:12px 12px 8px">
+    <h3>${k} 复盘统计 <span style="font-size:11px;font-weight:400;color:var(--muted)">评分 &gt; ${minScore} · 次日收盘验证</span></h3>
+    <div class="rv-stat">
+      <span style="color:var(--red);border-color:var(--red)">走好 ${L.good.length} · 均涨 ${fmtAvg(avgOf(L.good))}</span>
+      <span>观察 ${L.watch.length} · 均 ${fmtAvg(avgOf(L.watch))}</span>
+      <span style="color:var(--green);border-color:var(--green)">走坏 ${L.bad.length} · 均 ${fmtAvg(avgOf(L.bad))}</span>
+    </div>
+    <div class="plan-note" style="margin-top:6px">走好 = 次日收盘上涨（&gt;0%）；走坏 = 次日收盘跌幅 ≥ ${Math.abs(thr.bad)}%；亏损 0~${Math.abs(thr.bad)}% 放观察区。每个交易日收盘后自动验证上一交易日选出的股票，点条目看详情与 K 线。</div>
+    ${pend && pendN ? `<div class="plan-note">待验证：${pend.date} 收盘选出的 ${pendN} 条记录（各策略评分 &gt; ${minScore}）将在下一交易日收盘后验证</div>` : ''}
+    ${REVIEW.updated ? `<div class="plan-note">最近更新：${esc(String(REVIEW.updated).replace('T', ' ').slice(0, 16))} UTC</div>` : ''}
+  </div>`;
+  const listHtml = (title, color, arr) => {
+    const rows = [...arr].sort((a, b) => (a.v === b.v ? b.pct - a.pct : (a.v < b.v ? 1 : -1)));
+    return `<div class="rv-sec"><h3 style="color:${color}">${title} <span style="color:var(--muted);font-weight:400">${rows.length} 只</span></h3>
+      ${rows.length ? rows.map(e => {
+        const col = e.pct === 0 ? 'var(--muted)' : e.pct > 0 ? 'var(--red)' : 'var(--green)';
+        return `<div class="rv-row" onclick="openReviewStock('${esc(e.c)}')">
+          <div class="rv-info"><div class="rv-name">${esc(e.n)} <span style="color:var(--muted);font-weight:400;font-size:12px">${esc(e.c)}</span></div>
+            <div class="rv-meta">选出 ${esc(e.d)} ¥${(+e.p).toFixed(2)} → 验证 ${esc(e.v)} ¥${(+e.q).toFixed(2)} · ${k} ${e.s}分</div></div>
+          <div class="rv-pct" style="color:${col}">${fmtPct(e.pct)}</div>
+        </div>`;
+      }).join('') : `<div class="rv-empty">暂无记录</div>`}
+    </div>`;
+  };
+  box.innerHTML = statsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml('👀 观察区（跌 0~5%）', 'var(--yellow)', L.watch) + listHtml('❌ 走坏（次日收盘跌 ≥ 5%）', 'var(--green)', L.bad);
+}
+
 // ===== 加载数据 =====
 async function loadData() {
   renderSeg(); renderPick();
@@ -833,6 +902,7 @@ async function loadData() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     DATA = await res.json();
     $('date-badge').textContent = DATA.date;
+    loadReview();
     renderPick();
     if ($('page-search').classList.contains('active')) doSearch();
     if ($('page-watch').classList.contains('active')) renderWatch();
