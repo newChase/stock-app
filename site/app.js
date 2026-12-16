@@ -895,13 +895,25 @@ function renderReview() {
 }
 
 // ===== 加载数据 =====
+// 右上角徽标：数据日期 + 生成时间（北京时间，精确到分钟；生成日与数据日不同时带月-日）
+function genBadgeText() {
+  if (!DATA || !DATA.date) return '加载中';
+  if (!DATA.generated) return DATA.date;
+  const t = new Date(DATA.generated);
+  if (isNaN(t)) return DATA.date;
+  const bj = new Date(t.getTime() + 8 * 3600e3);
+  const p = n => String(n).padStart(2, '0');
+  const ymd = bj.toISOString().slice(0, 10), md = p(bj.getUTCMonth() + 1) + '-' + p(bj.getUTCDate());
+  const hm = p(bj.getUTCHours()) + ':' + p(bj.getUTCMinutes());
+  return ymd === DATA.date ? `${DATA.date} ${hm}` : `${DATA.date} ${md} ${hm}`;
+}
 async function loadData() {
   renderSeg(); renderPick();
   try {
     const res = await fetch('data.json?t=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     DATA = await res.json();
-    $('date-badge').textContent = DATA.date;
+    $('date-badge').textContent = genBadgeText();
     loadReview();
     renderPick();
     if ($('page-search').classList.contains('active')) doSearch();
