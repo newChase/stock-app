@@ -106,7 +106,7 @@ function filtered() {
     (noZt && r.zt) ||
     (r.a != null && r.a < minAmt) ||
     (noLow && r.p < 2) ||
-    (noTurn && turnoverRisk(r).pen < 0) ||
+    (noTurn && turnoverRisk(r).block) ||
     (noDist && (r.dh || r.dm)) ||
     (mainOnly && !isMainBoard(r.c)) ||
     !flowOk(r) || !chipOk(r);
@@ -119,7 +119,7 @@ function filtered() {
     if (noZt && r.zt) drop.zt++;
     if (r.a != null && r.a < minAmt) drop.amt++;
     if (noLow && r.p < 2) drop.low++;
-    if (noTurn && turnoverRisk(r).pen < 0) drop.turn++;
+    if (noTurn && turnoverRisk(r).block) drop.turn++;
     if (noDist && (r.dh || r.dm)) drop.dist++;
     if (mainOnly && !isMainBoard(r.c)) drop.main++;
     if (flowF && !flowOk(r)) drop.flow++;

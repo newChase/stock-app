@@ -167,7 +167,7 @@ tr:last-child td{border:none}
     <label><input type="checkbox" id="f-new" checked onchange="renderPick()"> 排除次新(上市&lt;1年)</label>
     <label><input type="checkbox" id="f-zt" checked onchange="renderPick()"> 排除涨停封板</label>
     <label><input type="checkbox" id="f-low" onchange="renderPick()"> 排除&lt;2元</label>
-    <label><input type="checkbox" id="f-turn" checked onchange="renderPick()"> 排除换手风险</label>
+    <label><input type="checkbox" id="f-turn" checked onchange="renderPick()"> 排除换手高风险</label>
     <label><input type="checkbox" id="f-dist" checked onchange="renderPick()"> 排除主力出货</label>
   </div>
   <div class="row2">
@@ -240,7 +240,7 @@ const STRAT_DATA={
   b1:{title:'B1买点',color:'var(--green)',
     sections:[
       {h:'定义',p:'不同时间周期下的"阶段性低点"，是整个B1→B2→B3链条的起点。确定性最低，盈亏比最高（≥3:1）。'},
-      {h:'核心条件',table:[['指标','要求'],['KDJ-J值','必须 ≤13（负值满分）；高分 B1 要求 J<10（J≥10 封顶 35 分）'],['振幅','≤7%'],['涨跌幅','−2% 到 +1.8%'],['白线与黄线','白线>黄线（EMA²(10) > 四均线均值）'],['量能','对比前期高点缩量至1/3以下最佳']]},
+      {h:'核心条件',table:[['指标','要求'],['KDJ-J值','必须 ≤13（负值满分）；高分 B1 要求 J<10（J 10~16 观察区封顶 75 分，J≥16 封顶 35 分）'],['振幅','≤7%'],['涨跌幅','−2% 到 +1.8%'],['白线与黄线','白线>黄线（EMA²(10) > 四均线均值）'],['量能','对比前期高点缩量至1/3以下最佳']]},
       {h:'评分维度',table:[['维度','权重','说明'],['量能缩量','20%','缩至1/3以下满分'],['图形匹配','18%','完美一~四形态加分'],['涨幅区间','12%','−2%~+1.8%满分'],['振幅控制','12%','≤7%满分'],['J值达标','13%','负值满分，>15严重扣分'],['均线关系','8%','白线>黄线满分'],['蜡烛图','8%','锤子/启明星加分'],['广通概念','9%','出水芙蓉/多方炮加分']]},
       {h:'一票否决',p:'① 前期无放量启动 ② 放量下跌（非缩量企稳） ③ 跌破N型结构低点 ④ 高位出现上吊线/黄昏星 ⑤ 三死叉见顶'},
       {h:'止损三法',table:[['方法','说明'],['买入K线最低价','最严格'],['向下3-5个价位','中等'],['N型结构低点','幅度约3%以内']]},
@@ -248,7 +248,7 @@ const STRAT_DATA={
   b2:{title:'B2买点',color:'var(--blue)',
     sections:[
       {h:'定义',p:'B1低点的"确认阳线"，用来确认B1有效性。没有B1就没有B2。经验规则（高分要求）：B2 = B1 买点的次日，当天阳线涨幅 ≥3.8%；买入后 2 个交易日内不涨即买点失效。'},
-      {h:'核心条件',table:[['指标','要求'],['涨幅','≥3.8%（中阳线），且当天为阳线'],['时间','必须在 B1 买点的次日（前一日 B1 得分≥50 且 J<10）'],['成交量','比前日放量，最好倍量'],['J值','<55'],['形态','无上影线最佳'],['失效','买入后 2 个交易日内不涨即买点失效（先卖50%，第3天还不涨全卖）'],['高分门槛','不满足"B1次日+涨幅≥3.8%"时 B2 封顶 35 分']]},
+      {h:'核心条件',table:[['指标','要求'],['涨幅','≥3.8%（中阳线），且当天为阳线'],['时间','必须在 B1 买点的次日（前一日 B1 得分≥50 且 J<16）'],['成交量','比前日放量，最好倍量'],['J值','<55'],['形态','无上影线最佳'],['失效','买入后 2 个交易日内不涨即买点失效（先卖50%，第3天还不涨全卖）'],['高分门槛','不满足"B1次日+涨幅≥3.8%"时 B2 封顶 35 分']]},
       {h:'三大战法',table:[['战法','特征','爆发力'],['平行重炮','横盘平行价位+倍量柱','★★★★'],['震仓后启动','黄线反包+放量倍量','★★★★★'],['跃跃欲试','旗形/三角形末端+倍量','★★★★']]},
       {h:'一票否决',p:'① 缩量小阳线（无资金认可）② 上吊线/黄昏星 ③ 四分之三阴量线（突破后次日阴线+50%~100%量）④ 三死叉见顶'},
       {h:'止损',p:'N型结构低点（约5%幅度），不设B2阳线最低点。'},
@@ -307,8 +307,8 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=14"></script>
-<script src="templates-builtin.js?v=14"></script>
-<script src="app.js?v=14"></script>
+<script src="scorer.js?v=15"></script>
+<script src="templates-builtin.js?v=15"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
