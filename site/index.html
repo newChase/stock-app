@@ -182,6 +182,7 @@ tr:last-child td{border:none}
     <label><input type="checkbox" id="f-new" checked onchange="renderPick()"> 排除次新(上市&lt;1年)</label>
     <label><input type="checkbox" id="f-zt" checked onchange="renderPick()"> 排除涨停封板</label>
     <label><input type="checkbox" id="f-low" onchange="renderPick()"> 排除&lt;2元</label>
+    <label><input type="checkbox" id="f-fv" checked onchange="renderPick()"> 排除市值&lt;60亿</label>
     <label><input type="checkbox" id="f-turn" checked onchange="renderPick()"> 排除换手高风险</label>
     <label><input type="checkbox" id="f-dist" checked onchange="renderPick()"> 排除主力出货</label>
   </div>
@@ -322,8 +323,8 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=16"></script>
-<script src="templates-builtin.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="scorer.js?v=17"></script>
+<script src="templates-builtin.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

@@ -91,6 +91,7 @@ function filtered() {
   const noTurnEl = $('f-turn'), noTurn = noTurnEl ? noTurnEl.checked : false;
   const noDistEl = $('f-dist'), noDist = noDistEl ? noDistEl.checked : false;
   const mainEl = $('f-main'), mainOnly = mainEl ? mainEl.checked : false;
+  const noFvEl = $('f-fv'), noFv60 = noFvEl ? noFvEl.checked : false;
   // 可选筛选：主力资金（今日/5日净流入）、筹码（获利盘 30-70% / 集中度<20 / 现价高于平均成本）
   const flowF = ($('f-flow') || {}).value || '', chipF = ($('f-chip') || {}).value || '';
   const flowOk = r => flowF === '' ||
@@ -106,19 +107,21 @@ function filtered() {
     (noZt && r.zt) ||
     (r.a != null && r.a < minAmt) ||
     (noLow && r.p < 2) ||
+    (noFv60 && r.fv != null && r.fv < 60) ||
     (noTurn && turnoverRisk(r).block) ||
     (noDist && (r.dh || r.dm)) ||
     (mainOnly && !isMainBoard(r.c)) ||
     !flowOk(r) || !chipOk(r);
   const passedScore = DATA.stocks.filter(r => scoreOf(r) >= min && (!onlyWeek || r.w === 2));
   const list = passedScore.filter(r => !fails(r));
-  const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, turn: 0, dist: 0, main: 0, flow: 0, chip: 0 };
+  const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, fv: 0, turn: 0, dist: 0, main: 0, flow: 0, chip: 0 };
   for (const r of passedScore) {
     if (noSt && r.st) drop.st++;
     if (noNew && (r.l || 0) < 240) drop.new++;
     if (noZt && r.zt) drop.zt++;
     if (r.a != null && r.a < minAmt) drop.amt++;
     if (noLow && r.p < 2) drop.low++;
+    if (noFv60 && r.fv != null && r.fv < 60) drop.fv++;
     if (noTurn && turnoverRisk(r).block) drop.turn++;
     if (noDist && (r.dh || r.dm)) drop.dist++;
     if (mainOnly && !isMainBoard(r.c)) drop.main++;
@@ -134,7 +137,7 @@ function renderPick() {
   if (!DATA) { el.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">正在加载全市场评分…</div></div>`; return; }
   const list = filtered();
   const d = list._drop || {};
-  const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.main && `非主板 ${d.main}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
+  const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.fv && `市值<60亿 ${d.fv}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.main && `非主板 ${d.main}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
   $('stat').innerHTML = `数据日期 ${DATA.date} · 全市场 ${DATA.total} 只 · 符合条件 <b style="color:var(--text)">${list.length}</b> 只` +
     (dropTxt ? `<br>已剔除：${dropTxt}` : '');
   el.innerHTML = list.slice(0, pickLimit).map(r => itemHtml(r, scoreOf(r), curStrat < 0 ? bestLabel(r) : KEYS[curStrat])).join('')
@@ -327,8 +330,16 @@ function initKline(code) {
 }
 function rebuildSeries() {
   if (!kState || !kState.day) return;
-  const base = kState.period === 'week' ? toWeeklyBars(kState.day) : kState.day;
-  kState.series = buildSeries(base);
+  const day = kState.day;
+  const base = kState.period === 'week' ? toWeeklyBars(day) : day;
+  // 换手率估算：流通股本不变假设，当日换手率按成交量等比折算到每根K线（周K为当周合计）
+  const row = (DATA && DATA.stocks.find(x => x.c === kState.code)) || currentDetail;
+  const lastDay = day[day.length - 1];
+  const sameDay = !!(lastDay && DATA && lastDay.date === DATA.date);
+  const todayT = (sameDay && row && row.t != null) ? row.t : null;
+  const todayV = lastDay ? lastDay.vol : 0;
+  const turnOf = b => (todayT != null && todayV > 0 && b.vol != null) ? todayT * b.vol / todayV : null;
+  kState.series = buildSeries(base).map(b => ({ ...b, turn: turnOf(b) }));
   kState.hover = -1;
 }
 function drawKlineButtons() {
@@ -363,7 +374,7 @@ function updateKlineInfo(series, start, n, hover) {
   const col = chg >= 0 ? 'var(--red)' : 'var(--green)';
   $('kline-info').innerHTML =
     `<div><b style="color:var(--text)">${b.date}</b>　开 ${b.open.toFixed(2)}　高 ${b.high.toFixed(2)}　低 ${b.low.toFixed(2)}　收 <b style="color:var(--text)">${b.close.toFixed(2)}</b>　<b style="color:${col}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</b></div>` +
-    `<div>成交量 ${fmtVol(b.vol)}　<span style="color:#e6edf3">白线 ${b.white != null ? b.white.toFixed(2) : '--'}</span>　<span style="color:#f59e0b">黄线 ${b.yellow != null ? b.yellow.toFixed(2) : (kState && kState.period === 'week' ? '--(周K需114周)' : '--')}</span>${hover >= 0 ? '　<span style="color:var(--blue)">← 手指位置 ' + (i + 1) + '</span>' : ''}</div>`;
+    `<div>成交量 ${fmtVol(b.vol)}　换手 ${b.turn != null ? b.turn.toFixed(2) + '%' : '--'}　<span style="color:#e6edf3">白线 ${b.white != null ? b.white.toFixed(2) : '--'}</span>　<span style="color:#f59e0b">黄线 ${b.yellow != null ? b.yellow.toFixed(2) : (kState && kState.period === 'week' ? '--(周K需114周)' : '--')}</span>${hover >= 0 ? '　<span style="color:var(--blue)">← 手指位置 ' + (i + 1) + '</span>' : ''}</div>`;
   refreshMemDateText();
 }
 
@@ -980,7 +991,8 @@ function renderReview() {
       ${(l.tags || []).length ? `<div class="tag-row" style="margin:6px 0 0">${l.tags.map(t => `<span class="tag" style="font-size:10px">${esc(t)}</span>`).join('')}</div>` : ''}
     </div>`).join('')}
   </div>` : '';
-  box.innerHTML = statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml('👀 观察区（跌 0~5%）', 'var(--yellow)', L.watch) + listHtml('❌ 走坏（次日收盘跌 ≥ 5%）', 'var(--green)', L.bad);
+  const badPct = Math.abs(thr.bad);
+  box.innerHTML = statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch) + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad);
 }
 
 // ===== 加载数据 =====

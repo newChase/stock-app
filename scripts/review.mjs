@@ -1,7 +1,8 @@
 // 复盘验证：每个交易日收盘后（北京时间 15:00 之后），用当天收盘价验证上一交易日各策略评分 > 80 的股票：
 //   pct > 0           → 走好（good）
-//   -5% < pct <= 0    → 观察区（watch）
-//   pct <= -5%        → 走坏（bad）
+//   -4% < pct <= 0    → 观察区（watch）
+//   pct <= -4%        → 走坏（bad）
+// 只统计主板（60/00，不含双创）且流通市值 ≥ 60 亿的股票（与选股页默认筛选一致）
 // 结果写入 site/review.json（按策略分开存放），并把今天评分 > 80 的股票存为待验证快照
 // 用法: node scripts/review.mjs [--force]   （--force 跳过"15:00 后"的时间判断，仅测试用）
 import fs from 'node:fs';
@@ -13,7 +14,9 @@ const DATA_FILE = path.join(SITE, 'data.json');
 const REVIEW_FILE = path.join(SITE, 'review.json');
 const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20'];
 const MIN_SCORE = 80;       // 评分 > 80 才纳入验证
-const BAD_PCT = -5;         // 收盘跌幅 ≥ 5% → 走坏
+const BAD_PCT = -4;         // 收盘跌幅 ≥ 4% → 走坏
+const MIN_FV = 60;          // 只统计流通市值 ≥ 60 亿（亿）
+const isMainBoard = c => /^(60|00)/.test(c);   // 只统计主板（排除创业板 300/301、科创板 688/689）
 const FORCE = process.argv.includes('--force');
 
 const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
@@ -75,6 +78,9 @@ if (afterClose && rev.pending.length) {
       for (const arr of picks) {
         const [c, n, pickP, score] = arr;
         if (seen.has(k + '|' + p.date + '|' + c)) continue;
+        if (!isMainBoard(c)) continue;
+        const pf = rev.feat && rev.feat[p.date + '|' + c];
+        if (pf && pf.fv != null && pf.fv < MIN_FV) continue;
         const q = closeOn(c);
         if (q == null || !(pickP > 0)) continue;
         const pct = Math.round((q - pickP) / pickP * 10000) / 100;
@@ -93,7 +99,7 @@ const picks = {};
 let snapN = 0;
 for (let i = 0; i < KEYS.length; i++) {
   const arr = [];
-  for (const r of d.stocks) if (r.s[i] > MIN_SCORE) {
+  for (const r of d.stocks) if (r.s[i] > MIN_SCORE && isMainBoard(r.c) && (r.fv == null || r.fv >= MIN_FV)) {
     arr.push([r.c, r.n, r.p, r.s[i]]);
     rev.feat[today + '|' + r.c] = featOf(r);
   }
