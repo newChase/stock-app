@@ -385,7 +385,12 @@ function scoreStock(dk, wk){
   const evalB1=(idx, wp)=>{
     const reasons=[]; let s=0;
     const j=J[idx];
-    if(j<0){s+=13;reasons.push({t:'J值为负('+j.toFixed(1)+')',v:+13});}
+    const cp=idx>0?(closes[idx]-closes[idx-1])/closes[idx-1]*100:0;
+    // 教训（2026-12-17 常山北明）：J 超跌只说明跌得多，不代表止跌；J<0 但当日仍大跌 ≥5% 只给 +5，不能当超跌买点
+    if(j<0){
+      if(cp<=-5){s+=5;reasons.push({t:'J值为负但当日仍大跌('+j.toFixed(1)+', '+cp.toFixed(1)+'%)·超跌未止跌',v:+5});}
+      else{s+=13;reasons.push({t:'J值为负('+j.toFixed(1)+')',v:+13});}
+    }
     else if(j<10){s+=13;reasons.push({t:'J值<10('+j.toFixed(1)+')',v:+13});}
     else if(j<=13){s+=8;reasons.push({t:'J值10-13('+j.toFixed(1)+')',v:+8});}
     else if(j<=15){s-=5;reasons.push({t:'J值13-15('+j.toFixed(1)+')',v:-5});}
@@ -399,12 +404,12 @@ function scoreStock(dk, wk){
     const amp=(highs[idx]-lows[idx])/lows[idx]*100;
     if(amp<=7){s+=12;reasons.push({t:'振幅≤7%('+amp.toFixed(1)+'%)',v:+12});}
     else{s-=10;reasons.push({t:'振幅>7%('+amp.toFixed(1)+'%)',v:-10});}
-    const cp=idx>0?(closes[idx]-closes[idx-1])/closes[idx-1]*100:0;
     if(cp>=-2&&cp<=1.8){s+=12;reasons.push({t:'涨幅在区间内('+cp.toFixed(1)+'%)',v:+12});}
     else{s-=10;reasons.push({t:'涨幅超出区间('+cp.toFixed(1)+'%)',v:-10});}
     const way=zxbx[idx]!=null&&zxhx[idx]!=null&&zxbx[idx]>zxhx[idx];
     if(way){s+=8;reasons.push({t:'白线>黄线',v:+8});}
     else{s-=10;reasons.push({t:'白线<黄线',v:-10});}
+    if(j<-10&&zxbx[idx]!=null&&closes[idx]<zxbx[idx]) reasons.push({t:'J超跌且在日线白线下方（白线不是支撑，忌接飞刀）',v:0});
     if(wp==='白线之上'){s+=15;reasons.push({t:'周线白线之上',v:+15});}
     else if(wp==='黄线之上'){s+=8;reasons.push({t:'周线黄线之上',v:+8});}
     else if(wp==='黄线之下'){s-=10;reasons.push({t:'周线黄线之下',v:-10});}

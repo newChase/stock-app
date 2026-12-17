@@ -30,6 +30,26 @@ if (!Array.isArray(rev.pending)) rev.pending = [];
 if (!rev.lists) rev.lists = {};
 for (const k of KEYS) if (!rev.lists[k]) rev.lists[k] = { good: [], bad: [], watch: [] };
 for (const k of KEYS) for (const t of ['good', 'bad', 'watch']) if (!Array.isArray(rev.lists[k][t])) rev.lists[k][t] = [];
+if (!rev.feat || typeof rev.feat !== 'object') rev.feat = {};
+
+// 选出日特征快照（键：选出日|代码），供复盘页统计"走好/走坏背后原因"
+const r2 = x => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
+function featOf(r) {
+  const o = { j: r2(r.j), g: r2(r.g), w: r.w, y: r.y, v: r2(r.v), m: r.m, a: r2(r.a) };
+  if (r.t != null) { o.t = r2(r.t); o.tx = r2(r.tx); o.tn = r.tn; }
+  if (r.fv != null) o.fv = r.fv;
+  if (r.dh) o.dh = 1;
+  if (r.dm) o.dm = r.dm;
+  if (r.fa) o.fa = r.fa;
+  if (r.mf != null) o.mf = r2(r.mf);
+  if (r.mf5 != null) o.mf5 = r2(r.mf5);
+  if (r.jf != null) o.jf = r2(r.jf);
+  if (r.pr != null) o.pr = r2(r.pr);
+  if (r.c90 != null) o.c90 = r2(r.c90);
+  if (r.c70 != null) o.c70 = r2(r.c70);
+  if (r.ac != null) o.ac = r2(r.ac);
+  return o;
+}
 
 const byCode = new Map(d.stocks.map(r => [r.c, r]));
 function closeOn(code) {
@@ -73,13 +93,25 @@ const picks = {};
 let snapN = 0;
 for (let i = 0; i < KEYS.length; i++) {
   const arr = [];
-  for (const r of d.stocks) if (r.s[i] > MIN_SCORE) arr.push([r.c, r.n, r.p, r.s[i]]);
+  for (const r of d.stocks) if (r.s[i] > MIN_SCORE) {
+    arr.push([r.c, r.n, r.p, r.s[i]]);
+    rev.feat[today + '|' + r.c] = featOf(r);
+  }
   picks[KEYS[i]] = arr; snapN += arr.length;
 }
 rev.pending = rev.pending.filter(p => p.date !== today);
 rev.pending.push({ date: today, picks });
 rev.pending.sort((a, b) => a.date < b.date ? -1 : 1);
 rev.pending = rev.pending.slice(-5);   // 最多留 5 个未验证快照，防止文件无限增大
+// 清理已被验证/淘汰的特征快照，避免 review.json 无限膨胀
+{
+  const used = new Set();
+  for (const p of rev.pending) for (const k of KEYS) for (const a of ((p.picks && p.picks[k]) || [])) used.add(p.date + '|' + a[0]);
+  for (const k of KEYS) for (const t of ['good', 'bad', 'watch']) for (const e of rev.lists[k][t]) used.add(e.d + '|' + e.c);
+  const feat = {};
+  for (const key of Object.keys(rev.feat)) if (used.has(key)) feat[key] = rev.feat[key];
+  rev.feat = feat;
+}
 rev.updated = new Date().toISOString();
 
 fs.writeFileSync(REVIEW_FILE, JSON.stringify(rev));

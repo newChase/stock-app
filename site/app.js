@@ -699,6 +699,11 @@ function openDetail(code) {
   const fu = (typeof fundAdjust === 'function') ? fundAdjust(r) : { adj: 0, items: [], tags: [] };
   const DIST_NAMES = { 1: '方式一：加速后放天量阴线', 2: '方式二：次高点巨量阴线', 3: '方式三：连续阶梯放量下跌', 4: '方式四：双头双放量阴线', 5: '方式五：顶部绿长红短', 6: '方式六：高位放量阴线' };
   const dd = Array.isArray(r.dd) ? r.dd : [];
+  const lsn = LESSONS.filter(l => l.code === r.c);
+  const lessonCard = lsn.length ? `<div class="card" style="margin:0 0 12px;border-color:rgba(245,158,11,.45)">
+      <h3>📌 经验教训 <span style="font-size:11px;font-weight:400;color:var(--muted)">（记录过的交易教训）</span></h3>
+      ${lsn.map(l => `<div style="font-size:11px;color:var(--muted);margin-bottom:3px">${esc(l.stock || '')}${l.code ? ' ' + esc(l.code) : ''}${l.date ? ' · ' + esc(l.date) : ''}</div><div style="font-size:13px;font-weight:600;margin-bottom:4px">${esc(l.title || '')}</div><div style="font-size:12px;color:var(--muted);line-height:1.65;white-space:pre-wrap">${esc(l.text || '')}</div>`).join('')}
+    </div>` : '';
   const distCard = dd.length ? `<div class="card" style="margin:0 0 12px;border-color:rgba(239,68,68,.45)">
       <h3>主力出货信号 <span style="font-size:11px;font-weight:400;color:var(--muted)">（六种方式）</span></h3>
       ${r.dh ? `<div class="plan-warn" style="margin-bottom:6px">⛔ 命中 HIGH 级别出货信号：全部策略一票否决，0 分</div>` : ''}
@@ -773,6 +778,7 @@ function openDetail(code) {
       ${fu.items.length ? `<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">资金筹码调整（合计 ${fu.adj > 0 ? '+' : ''}${fu.adj}，已计入各策略分数）</div>` + fu.items.map(({ t, v }) => `<div class="reason-item ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'neu'}">${v > 0 ? '▲' : v < 0 ? '▼' : '—'} ${esc(t)}<span style="float:right;font-weight:700;color:${v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--muted)'}">${v > 0 ? '+' : ''}${v}</span></div>`).join('') : `<div class="plan-note" style="margin-top:6px">资金流与筹码未触发加减分</div>`}
     </div>
     ${distCard}
+    ${lessonCard}
     <div id="plan-card"></div>
     <div id="mem-card"></div>
     <div class="card" style="margin:0 0 12px">
@@ -828,15 +834,73 @@ function removeWatch(code) { watchlist = watchlist.filter(w => w.code !== code);
 
 // ===== 复盘验证（收盘后自动验证上一交易日各策略评分 > 80 的股票，数据来自 site/review.json） =====
 let REVIEW = null;
+let LESSONS = [];
 let reviewStrat = 0;
 let reviewLoading = false;
+// 复盘归因维度：选出日特征 → 分桶（定义与 scripts/review.mjs 写入的 feat 字段对应）
+const RV_DIMS = [
+  { n: 'J值', f: f => f.j == null ? null : (f.j < 0 ? 'J<0（超跌）' : f.j < 10 ? 'J 0~10' : f.j < 16 ? 'J 10~16' : 'J≥16') },
+  { n: '周线位置', f: f => f.w == null || f.w < 0 ? null : ['黄线之下', '黄线之上', '白线之上'][f.w] },
+  { n: '日线白线>黄线', f: f => f.y == null ? null : (f.y ? '是' : '否') },
+  { n: '量比 v', f: f => f.v == null ? null : (f.v < 0.8 ? '<0.8 缩量' : f.v < 1.5 ? '0.8~1.5' : '≥1.5 放量') },
+  { n: 'MACD 调整', f: f => f.m == null ? null : (f.m <= -10 ? '≤−10' : f.m < 0 ? '−10~0' : f.m === 0 ? '0' : f.m >= 10 ? '≥+10' : '0~+10') },
+  { n: '选出日涨幅', f: f => f.g == null ? null : (f.g <= -5 ? '≤−5%' : f.g < -2 ? '−5~−2%' : f.g <= 1.8 ? '−2~+1.8%' : f.g <= 5 ? '+1.8~5%' : '>+5%') },
+  { n: '换手风险', f: f => f.tx == null ? null : (f.tx >= 100 ? '>100%（不做）' : f.tn >= 3 ? '近10日≥3天20%+' : (f.t >= 20 || f.tn >= 1) ? '单日20%+ 警惕' : '正常') },
+  { n: '主力出货信号', f: f => f.dh ? 'HIGH 一票否决' : f.dm ? 'MEDIUM −30' : '未命中' },
+  { n: '资金加减分', f: f => f.fa == null ? '无调整' : (f.fa > 0 ? '净流入加分' : f.fa < 0 ? '净流出减分' : '无调整') },
+  { n: '今日主力净流入', f: f => f.mf == null ? null : (f.mf > 0 ? '净流入' : f.mf < 0 ? '净流出' : '0') },
+  { n: '获利盘比例', f: f => f.pr == null ? null : (f.pr < 20 ? '<20%（套牢重）' : f.pr <= 70 ? '20~70%' : '>70%（获利多）') },
+  { n: '90%筹码集中度', f: f => f.c90 == null ? null : (f.c90 < 20 ? '<20（集中）' : '≥20（分散）') },
+  { n: '流通市值', f: f => f.fv == null ? null : (f.fv < 100 ? '<100亿' : f.fv < 1000 ? '100~1000亿' : '≥1000亿') },
+  { n: '成交额', f: f => f.a == null ? null : (f.a < 3 ? '<3亿' : f.a < 10 ? '3~10亿' : '≥10亿') },
+];
+function reviewInsights(L, thr) {
+  const feat = (REVIEW && REVIEW.feat) || {};
+  const all = [];
+  for (const t of ['good', 'watch', 'bad']) for (const e of (L[t] || [])) {
+    const f = feat[e.d + '|' + e.c];
+    if (f) all.push({ e, f });
+  }
+  if (!all.length) return null;
+  const n = all.length;
+  const goodOf = x => x.e.pct > thr.good, badOf = x => x.e.pct <= thr.bad;
+  const baseGood = all.filter(goodOf).length / n, baseBad = all.filter(badOf).length / n;
+  const baseAvg = all.reduce((s, x) => s + x.e.pct, 0) / n;
+  const dims = [];
+  for (const dim of RV_DIMS) {
+    const groups = new Map();
+    for (const { e, f } of all) {
+      const b = dim.f(f); if (b == null) continue;
+      let g = groups.get(b); if (!g) { g = { b, n: 0, good: 0, bad: 0, sum: 0 }; groups.set(b, g); }
+      g.n++; g.sum += e.pct; if (goodOf({ e })) g.good++; if (badOf({ e })) g.bad++;
+    }
+    if (groups.size < 2) continue;
+    const rows = [...groups.values()].map(g => ({
+      b: g.b, n: g.n, goodRate: g.good / g.n, badRate: g.bad / g.n, avg: g.sum / g.n,
+    }));
+    for (const r of rows) {
+      r.diff = r.goodRate - baseGood;
+      r.strong = r.n >= 3 && r.diff >= 0.15;
+      r.weak = r.n >= 3 && r.diff <= -0.15;
+    }
+    rows.sort((a, b) => b.goodRate - a.goodRate || b.avg - a.avg);
+    dims.push({ name: dim.n, rows });
+  }
+  const sig = [];
+  for (const d of dims) for (const r of d.rows) if (r.strong || r.weak) sig.push({ dim: d.name, ...r });
+  sig.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  return { n, baseGood, baseBad, baseAvg, dims, sig };
+}
 function loadReview() {
   if (reviewLoading) return;
   reviewLoading = true;
-  fetch('review.json?t=' + Date.now(), { cache: 'no-store' })
-    .then(r => r.ok ? r.json() : null)
-    .then(j => { REVIEW = j || { minScore: 80, thr: { good: 0, bad: -5 }, pending: [], lists: {} }; })
-    .catch(() => { REVIEW = REVIEW || { minScore: 80, thr: { good: 0, bad: -5 }, pending: [], lists: {} }; })
+  const getJ = (u, fb) => fetch(u + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : fb).catch(() => fb);
+  Promise.all([getJ('review.json', null), getJ('lessons.json', { lessons: [] })])
+    .then(([j, ls]) => {
+      REVIEW = j || { minScore: 80, thr: { good: 0, bad: -5 }, pending: [], lists: {}, feat: {} };
+      if (!REVIEW.feat) REVIEW.feat = {};
+      LESSONS = (ls && Array.isArray(ls.lessons)) ? ls.lessons : [];
+    })
     .finally(() => { reviewLoading = false; if ($('page-review') && $('page-review').classList.contains('active')) renderReview(); });
 }
 function setReviewStrat(i) { reviewStrat = i; renderReview(); }
@@ -891,7 +955,32 @@ function renderReview() {
       }).join('') : `<div class="rv-empty">暂无记录</div>`}
     </div>`;
   };
-  box.innerHTML = statsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml('👀 观察区（跌 0~5%）', 'var(--yellow)', L.watch) + listHtml('❌ 走坏（次日收盘跌 ≥ 5%）', 'var(--green)', L.bad);
+  const pct0 = x => Math.round(x * 100) + '%';
+  const ins = reviewInsights(L, thr);
+  const insHtml = `<div class="card" style="margin:12px 12px 8px">
+    <h3>🔍 走好 / 走坏原因统计 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">（${k} · 随复盘自动累积）</span></h3>
+    ${!ins ? `<div class="plan-note" style="border:0;padding:0;margin:0">暂无特征快照。下一个交易日收盘验证后会自动统计（此前的历史记录如无特征则不计入）。</div>` : `
+      <div class="rv-ins-sum">基线：已验证 ${ins.n} 条 · 走好率 <b style="color:var(--red)">${pct0(ins.baseGood)}</b> · 走坏率 <b style="color:var(--green)">${pct0(ins.baseBad)}</b> · 平均次日 <b style="color:${ins.baseAvg > 0 ? 'var(--red)' : ins.baseAvg < 0 ? 'var(--green)' : 'var(--muted)'}">${fmtAvg(ins.baseAvg)}</b></div>
+      ${ins.sig.length ? `<div class="rv-ins">${ins.sig.slice(0, 10).map(s => `<div class="rv-ins-line ${s.strong ? 'strong' : 'weak'}">${s.strong ? '✅ 偏强' : '❌ 偏弱'} · ${esc(s.dim)}「${esc(s.b)}」：走好率 ${pct0(s.goodRate)}（${s.n} 只），比整体 ${s.diff >= 0 ? '+' : ''}${Math.round(s.diff * 100)}%</div>`).join('')}</div>`
+        : `<div class="plan-note" style="border:0;padding:0;margin:0">样本还少，暂无显著偏离（需某分组 ≥3 只且走好率与整体相差 ≥15%）。</div>`}
+      <details style="margin-top:8px"${ins.n <= 40 ? ' open' : ''}><summary style="font-size:12px;color:var(--blue);cursor:pointer">展开各维度明细（样本越多结论越可靠）</summary>
+        ${ins.dims.map(d => `<div class="rv-dim"><div class="rv-dim-h">${esc(d.name)}</div>
+          <div class="rv-brow head"><span>分组</span><span>数量</span><span>走好率</span><span>均涨跌</span><span>走坏率</span></div>
+          ${d.rows.map(r => `<div class="rv-brow ${r.strong ? 'strong' : r.weak ? 'weak' : ''}"><span>${esc(r.b)}</span><span>${r.n}</span><span>${pct0(r.goodRate)}</span><span style="color:${r.avg > 0 ? 'var(--red)' : r.avg < 0 ? 'var(--green)' : 'var(--muted)'}">${fmtAvg(r.avg)}</span><span>${pct0(r.badRate)}</span></div>`).join('')}
+        </div>`).join('')}
+      </details>
+      <div class="plan-note">统计的是「选出日特征 → 次日收盘涨跌」的关系（走好 = 次日上涨）。这些规律会作为后续调整各策略打分的依据；每天收盘验证后自动更新。</div>`}
+  </div>`;
+  const lessonsHtml = LESSONS.length ? `<div class="card" style="margin:12px 12px 8px">
+    <h3>📌 经验教训 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">（${LESSONS.length} 条 · 来自真实交易复盘）</span></h3>
+    ${LESSONS.map(l => `<div class="rv-lesson">
+      <div class="rv-lesson-h"><span class="tag y" style="font-size:10px">${esc(l.type || '教训')}</span> <b>${esc(l.stock || '')}${l.code ? ' ' + esc(l.code) : ''}</b> <span style="color:var(--muted);font-weight:400;font-size:11px">${esc(l.date || '')}</span></div>
+      <div style="font-size:13px;font-weight:600;margin:4px 0">${esc(l.title || '')}</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.65;white-space:pre-wrap">${esc(l.text || '')}</div>
+      ${(l.tags || []).length ? `<div class="tag-row" style="margin:6px 0 0">${l.tags.map(t => `<span class="tag" style="font-size:10px">${esc(t)}</span>`).join('')}</div>` : ''}
+    </div>`).join('')}
+  </div>` : '';
+  box.innerHTML = statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml('👀 观察区（跌 0~5%）', 'var(--yellow)', L.watch) + listHtml('❌ 走坏（次日收盘跌 ≥ 5%）', 'var(--green)', L.bad);
 }
 
 // ===== 加载数据 =====

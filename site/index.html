@@ -68,6 +68,21 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .rv-stat{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 2px}
 .rv-stat span{font-size:12px;padding:3px 9px;border-radius:14px;background:var(--bg3);border:1px solid var(--border);color:var(--muted)}
 .rv-empty{font-size:12px;color:var(--muted);padding:6px 4px 2px}
+.rv-ins-sum{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:6px}
+.rv-ins{display:flex;flex-direction:column;gap:4px}
+.rv-ins-line{font-size:12px;line-height:1.5;padding:5px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg3)}
+.rv-ins-line.strong{border-color:rgba(239,68,68,.55);color:#fca5a5}
+.rv-ins-line.weak{border-color:rgba(34,197,94,.55);color:#86efac}
+.rv-dim{margin-top:8px}
+.rv-dim-h{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.rv-brow{display:grid;grid-template-columns:1.5fr 34px 48px 58px 48px;gap:4px;font-size:11px;padding:4px 6px;border-radius:6px;align-items:center;line-height:1.35}
+.rv-brow>span:nth-child(n+2){text-align:right}
+.rv-brow.head{color:var(--muted);font-weight:600}
+.rv-brow.strong{background:rgba(239,68,68,.12)}
+.rv-brow.weak{background:rgba(34,197,94,.12)}
+.rv-lesson{padding:8px 0;border-top:1px dashed var(--border)}
+.rv-lesson:first-of-type{border-top:0;padding-top:0}
+.rv-lesson-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ri-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 /* score color */
 .sc-high{color:var(--green)} .sc-mid{color:var(--yellow)} .sc-low{color:var(--red)}
@@ -240,9 +255,9 @@ const STRAT_DATA={
   b1:{title:'B1买点',color:'var(--green)',
     sections:[
       {h:'定义',p:'不同时间周期下的"阶段性低点"，是整个B1→B2→B3链条的起点。确定性最低，盈亏比最高（≥3:1）。'},
-      {h:'核心条件',table:[['指标','要求'],['KDJ-J值','必须 ≤13（负值满分）；高分 B1 要求 J<10（J 10~16 观察区封顶 75 分，J≥16 封顶 35 分）'],['振幅','≤7%'],['涨跌幅','−2% 到 +1.8%'],['白线与黄线','白线>黄线（EMA²(10) > 四均线均值）'],['量能','对比前期高点缩量至1/3以下最佳']]},
+      {h:'核心条件',table:[['指标','要求'],['KDJ-J值','必须 ≤13（负值满分）；高分 B1 要求 J<10（J 10~16 观察区封顶 75 分，J≥16 封顶 35 分）；教训：J<0 但当日仍大跌≥5% 只给 +5（超跌未止跌）'],['振幅','≤7%'],['涨跌幅','−2% 到 +1.8%'],['白线与黄线','白线>黄线（EMA²(10) > 四均线均值）'],['量能','对比前期高点缩量至1/3以下最佳']]},
       {h:'评分维度',table:[['维度','权重','说明'],['量能缩量','20%','缩至1/3以下满分'],['图形匹配','18%','完美一~四形态加分'],['涨幅区间','12%','−2%~+1.8%满分'],['振幅控制','12%','≤7%满分'],['J值达标','13%','负值满分，>15严重扣分'],['均线关系','8%','白线>黄线满分'],['蜡烛图','8%','锤子/启明星加分'],['广通概念','9%','出水芙蓉/多方炮加分']]},
-      {h:'一票否决',p:'① 前期无放量启动 ② 放量下跌（非缩量企稳） ③ 跌破N型结构低点 ④ 高位出现上吊线/黄昏星 ⑤ 三死叉见顶'},
+      {h:'一票否决',p:'① 前期无放量启动 ② 放量下跌（非缩量企稳） ③ 跌破N型结构低点 ④ 高位出现上吊线/黄昏星 ⑤ 三死叉见顶；教训：J超跌≠止跌，白线不是支撑，不接飞刀'},
       {h:'止损三法',table:[['方法','说明'],['买入K线最低价','最严格'],['向下3-5个价位','中等'],['N型结构低点','幅度约3%以内']]},
     ]},
   b2:{title:'B2买点',color:'var(--blue)',
@@ -307,8 +322,8 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=15"></script>
-<script src="templates-builtin.js?v=15"></script>
-<script src="app.js?v=15"></script>
+<script src="scorer.js?v=16"></script>
+<script src="templates-builtin.js?v=16"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
