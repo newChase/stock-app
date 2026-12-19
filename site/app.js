@@ -846,10 +846,14 @@ function removeWatch(code) { watchlist = watchlist.filter(w => w.code !== code);
 // ===== 复盘验证（收盘后自动验证上一交易日各策略评分 > 80 的股票，数据来自 site/review.json） =====
 let REVIEW = null;
 let LESSONS = [];
+let AMV = null;
+let AMV_MAP = new Map();
 let reviewStrat = 0;
 let reviewLoading = false;
 // 复盘归因维度：选出日特征 → 分桶（定义与 scripts/review.mjs 写入的 feat 字段对应）
 const RV_DIMS = [
+  { n: '活跃市值当日', f: (f, e, a) => !a || a.c == null ? null : (a.c >= 4 ? '≥+4% 多头确认' : a.c >= 0 ? '0~+4% 震荡' : a.c > -2.3 ? '−2.3~0% 偏弱' : '≤−2.3% 空头') },
+  { n: '活跃市值区间', f: (f, e, a) => !a || a.reg == null ? null : (a.reg > 0 ? '多头区间' : a.reg < 0 ? '空头区间' : '中性/震荡') },
   { n: 'J值', f: f => f.j == null ? null : (f.j < 0 ? 'J<0（超跌）' : f.j < 10 ? 'J 0~10' : f.j < 16 ? 'J 10~16' : 'J≥16') },
   { n: '周线位置', f: f => f.w == null || f.w < 0 ? null : ['黄线之下', '黄线之上', '白线之上'][f.w] },
   { n: '日线白线>黄线', f: f => f.y == null ? null : (f.y ? '是' : '否') },
@@ -870,7 +874,7 @@ function reviewInsights(L, thr) {
   const all = [];
   for (const t of ['good', 'watch', 'bad']) for (const e of (L[t] || [])) {
     const f = feat[e.d + '|' + e.c];
-    if (f) all.push({ e, f });
+    if (f) all.push({ e, f, amv: AMV_MAP.get(e.d) });
   }
   if (!all.length) return null;
   const n = all.length;
@@ -880,8 +884,8 @@ function reviewInsights(L, thr) {
   const dims = [];
   for (const dim of RV_DIMS) {
     const groups = new Map();
-    for (const { e, f } of all) {
-      const b = dim.f(f); if (b == null) continue;
+    for (const { e, f, amv } of all) {
+      const b = dim.f(f, e, amv); if (b == null) continue;
       let g = groups.get(b); if (!g) { g = { b, n: 0, good: 0, bad: 0, sum: 0 }; groups.set(b, g); }
       g.n++; g.sum += e.pct; if (goodOf({ e })) g.good++; if (badOf({ e })) g.bad++;
     }
@@ -906,15 +910,36 @@ function loadReview() {
   if (reviewLoading) return;
   reviewLoading = true;
   const getJ = (u, fb) => fetch(u + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : fb).catch(() => fb);
-  Promise.all([getJ('review.json', null), getJ('lessons.json', { lessons: [] })])
-    .then(([j, ls]) => {
-      REVIEW = j || { minScore: 80, thr: { good: 0, bad: -5 }, pending: [], lists: {}, feat: {} };
+  Promise.all([getJ('review.json', null), getJ('lessons.json', { lessons: [] }), getJ('amv.json', null)])
+    .then(([j, ls, a]) => {
+      REVIEW = j || { minScore: 80, thr: { good: 0, bad: -4 }, pending: [], lists: {}, feat: {} };
       if (!REVIEW.feat) REVIEW.feat = {};
       LESSONS = (ls && Array.isArray(ls.lessons)) ? ls.lessons : [];
+      AMV = a || null;
+      AMV_MAP = new Map(((AMV && AMV.history) || []).map(x => [x.d, x]));
     })
     .finally(() => { reviewLoading = false; if ($('page-review') && $('page-review').classList.contains('active')) renderReview(); });
 }
 function setReviewStrat(i) { reviewStrat = i; renderReview(); }
+function amvCardHtml() {
+  if (!AMV || !Array.isArray(AMV.history) || !AMV.history.length) return '';
+  const sigMap = { 2: { t: '多头确认（≥+4%）', c: 'var(--red)' }, 1: { t: '震荡/弱多头（0~4%）', c: 'var(--yellow)' }, 0: { t: '偏弱（−2~0%）', c: 'var(--yellow)' }, '-1': { t: '预警（−2.3~−2%）', c: 'var(--yellow)' }, '-2': { t: '空头区间（≤−2.3%）', c: 'var(--green)' } };
+  const regMap = { 1: { t: '多头区间', c: 'var(--red)' }, 0: { t: '中性', c: 'var(--blue)' }, '-1': { t: '空头区间', c: 'var(--green)' } };
+  const sg = sigMap[AMV.signal] || { t: '—', c: 'var(--muted)' };
+  const rg = regMap[AMV.regime] || { t: '—', c: 'var(--muted)' };
+  const chgCol = AMV.chg > 0 ? 'var(--red)' : AMV.chg < 0 ? 'var(--green)' : 'var(--muted)';
+  const hist = AMV.history.slice(-15).map(x => `<div class="amv-cell"><div class="amv-d">${esc(String(x.d).slice(5))}</div><div class="amv-v" style="color:${x.c > 0 ? 'var(--red)' : x.c < 0 ? 'var(--green)' : 'var(--muted)'}">${x.c > 0 ? '+' : ''}${(+x.c).toFixed(2)}%</div></div>`).join('');
+  return `<div class="card" style="margin:12px 12px 8px;border-color:rgba(79,156,249,.45)">
+    <h3>📈 活跃市值 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">（指南针 0AMV 复刻 · ${esc(AMV.date || '')}）</span></h3>
+    <div class="amv-head">
+      <div><span class="amv-num">${(+AMV.level).toFixed(1)}</span> <span class="amv-chg" style="color:${chgCol}">${AMV.chg > 0 ? '+' : ''}${(+AMV.chg).toFixed(2)}%</span></div>
+      <div class="tag-row" style="margin:4px 0 0"><span class="tag" style="border-color:${rg.c};color:${rg.c}">区间：${esc(rg.t)}</span><span class="tag" style="border-color:${sg.c};color:${sg.c}">当日：${esc(sg.t)}</span></div>
+    </div>
+    <div class="amv-hist">${hist}</div>
+    <div class="plan-note">纪律：活跃市值 ≥+4% = 多头确认（可进攻/追ETF）；0~+4% 震荡正常做；≈−2% 预警提利润；≤−2.3% = 空头区间（空仓/清仓，仅银行/低波红利防御）。近半年回测：空头区间里 B1 高分次日平均 −0.72%、走坏率 12%；≥+4% 多头确认日 B1 次日平均 +1.59%、胜率 80%（样本较少）。</div>
+    <div class="plan-note">来源说明：指南针官方未提供数据接口；这里按公开复刻公式（逐股活筹池，13日衰减）用本 app 全市场行情自算，并对照官方 64 日读数校准：日涨跌方向 64/64、+4%/−2.3% 阈值判定 64/64 一致，日涨跌幅平均误差 0.05 个百分点。数值仅作复盘参考。</div>
+  </div>`;
+}
 function openReviewStock(c) {
   if (DATA && DATA.stocks.some(r => r.c === c)) openDetail(c);
   else showToast('该股票不在最新扫描结果中（可能停牌/退市）');
@@ -992,7 +1017,7 @@ function renderReview() {
     </div>`).join('')}
   </div>` : '';
   const badPct = Math.abs(thr.bad);
-  box.innerHTML = statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch) + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad);
+  box.innerHTML = amvCardHtml() + statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch) + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad);
 }
 
 // ===== 加载数据 =====

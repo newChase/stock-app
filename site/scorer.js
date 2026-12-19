@@ -350,7 +350,7 @@ function detectDistribution(dk){
 }
 
 // ===== Scoring engine =====
-function scoreStock(dk, wk){
+function scoreStock(dk, wk, meta){
   const closes=dk.map(d=>d.close), highs=dk.map(d=>d.high),
         lows=dk.map(d=>d.low), vols=dk.map(d=>d.vol);
   const n=closes.length;
@@ -386,8 +386,9 @@ function scoreStock(dk, wk){
     const reasons=[]; let s=0;
     const j=J[idx];
     const cp=idx>0?(closes[idx]-closes[idx-1])/closes[idx-1]*100:0;
-    // 教训（2026-12-17 常山北明）：J 超跌只说明跌得多，不代表止跌；J<0 但当日仍大跌 ≥5% 只给 +5，不能当超跌买点
-    if(j<0){
+    // 教训（2026-12-17 常山北明）+ 近半年回测：J 深度超跌（<−10）不是好买点（反弹不确定），只给 +5
+    if(j<-10){s+=5;reasons.push({t:'J值<-10深度超跌('+j.toFixed(1)+(cp<=-5?', 当日'+cp.toFixed(1)+'%':'')+')·超跌≠止跌',v:+5});}
+    else if(j<0){
       if(cp<=-5){s+=5;reasons.push({t:'J值为负但当日仍大跌('+j.toFixed(1)+', '+cp.toFixed(1)+'%)·超跌未止跌',v:+5});}
       else{s+=13;reasons.push({t:'J值为负('+j.toFixed(1)+')',v:+13});}
     }
@@ -397,9 +398,10 @@ function scoreStock(dk, wk){
     else{s-=15;reasons.push({t:'J值>15('+j.toFixed(1)+')',v:-15});}
     const maxV=Math.max(...vols.slice(Math.max(0,idx-20), idx));
     const sr=maxV>0?vols[idx]/maxV:1;
-    if(sr<0.33){s+=20;reasons.push({t:'极致缩量('+Math.round(sr*100)+'%)',v:+20});}
-    else if(sr<0.5){s+=15;reasons.push({t:'明显缩量('+Math.round(sr*100)+'%)',v:+15});}
-    else if(sr<0.7){s+=8;reasons.push({t:'有所缩量('+Math.round(sr*100)+'%)',v:+8});}
+    // 2026-06~12 回测：极致缩量(<1/3) 常是无人承接，次日反而偏弱；温和缩量(50%~70%)最好
+    if(sr<0.33){s+=8;reasons.push({t:'极致缩量('+Math.round(sr*100)+'%)·过缩防无承接',v:+8});}
+    else if(sr<0.5){s+=12;reasons.push({t:'明显缩量('+Math.round(sr*100)+'%)',v:+12});}
+    else if(sr<0.7){s+=15;reasons.push({t:'温和缩量('+Math.round(sr*100)+'%)',v:+15});}
     else{s-=10;reasons.push({t:'未缩量('+Math.round(sr*100)+'%)',v:-10});}
     const amp=(highs[idx]-lows[idx])/lows[idx]*100;
     if(amp<=7){s+=12;reasons.push({t:'振幅≤7%('+amp.toFixed(1)+'%)',v:+12});}
@@ -464,11 +466,13 @@ function scoreStock(dk, wk){
   // --- B3 score ---
   let b3=0, b3reasons=[];
   if(isYang&&chgPct>=0&&chgPct<3){b3+=25;b3reasons.push({t:'B3小阳线('+chgPct.toFixed(1)+'%)',v:+25});}
+  if(chgPct>=1.8&&chgPct<3){b3-=5;b3reasons.push({t:'小阳线偏大(1.8~3%，回测偏弱)',v:-5});}
   if(volRatio<0.8){b3+=20;b3reasons.push({t:'B3缩量('+volRatio.toFixed(1)+'x)',v:+20});}
   else{b3-=10;b3reasons.push({t:'B3未缩量('+volRatio.toFixed(1)+'x)',v:-10});}
   if(whiteAboveYellow){b3+=20;b3reasons.push({t:'白线>黄线',v:+20});}
   if(b2Final>=50){b3+=20;b3reasons.push({t:'B2先行有效',v:+20});}
   if(latestJ<55&&latestJ>13){b3+=15;b3reasons.push({t:'J值回归('+latestJ.toFixed(1)+')',v:+15});}
+  if(latestJ>=0&&latestJ<10){b3-=5;b3reasons.push({t:'J值0~10偏低（回测偏弱）',v:-5});}
   if(weekPos==='白线之上'){b3+=10;b3reasons.push({t:'周线白线之上',v:+10});}
   else if(weekPos==='黄线之上'){b3+=5;}
   let b3Final=Math.max(0,Math.min(100,b3));
@@ -532,6 +536,27 @@ function scoreStock(dk, wk){
   if(ms&&ms.sig.length){
     const ap=(fin,vetoed)=>vetoed?0:Math.max(0,Math.min(100,fin+macdAdj));
     b1Final=ap(b1Final,b1Vetoed); b2Final=ap(b2Final,false); b3Final=ap(b3Final,false);
+  }
+
+  // --- 回测校准（2026-06-18~12-18 主板≥60亿 125 个交易日）：流通市值 & 成交额修正 B1/B3；B3 非小阳线封顶 70 ---
+  const fv=meta&&meta.fv!=null&&isFinite(meta.fv)?+meta.fv:null;
+  const amtE=(vols[n-1]*100*closes[n-1])/1e8;   // 今日成交额(亿元)，与选股页 r.a 同口径
+  const adjBk=(reasons,fin,vetoed)=>{
+    if(vetoed) return fin;
+    let dlt=0;
+    if(fv!=null){
+      if(fv>=1000){dlt+=5;reasons.push({t:'流通市值≥1000亿（回测稳健）',v:+5});}
+      else if(fv<100){dlt-=5;reasons.push({t:'流通市值<100亿（回测偏弱）',v:-5});}
+    }
+    if(amtE>=30){dlt-=8;reasons.push({t:'成交额≥30亿（回测偏弱）',v:-8});}
+    else if(amtE>=10){dlt-=4;reasons.push({t:'成交额10~30亿（回测偏弱）',v:-4});}
+    return Math.max(0,Math.min(100,fin+dlt));
+  };
+  b1Final=adjBk(b1reasons,b1Final,b1Vetoed);
+  b3Final=adjBk(b3reasons,b3Final,false);
+  if(!(isYang&&chgPct>=0&&chgPct<3)&&b3Final>70){
+    b3reasons.push({t:'非小阳线（B3要求0~3%小阳线，回测大涨/阴线偏弱，封顶70分）',v:70-b3Final});
+    b3Final=70;
   }
 
   // --- 经验门槛：高分 B1 必须 J<10；J 10~16 观察区封顶 75；J≥16 封顶 35；非 B1 次日+≥3.8% 的 B2 封顶 35 ---

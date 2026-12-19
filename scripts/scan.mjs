@@ -141,7 +141,7 @@ async function worker() {
     if (!dk || dk.length < 60) { failed++; continue; }
     const last = dk[dk.length - 1].date;
     dateCount[last] = (dateCount[last] || 0) + 1;
-    const s = scoreStock(dk, toWeekly(dk));
+    const s = scoreStock(dk, toWeekly(dk), { fv: info.fmv });
     if (s) { const totalBars = dk.length; const recent = dk.slice(-KEEP_BARS); for (const d of recent) allDates.add(d.date); results.push({ ...info, last, dk: recent, totalBars, s }); }
     if (Date.now() - lastLog > 3000) { lastLog = Date.now(); console.log(`  ${done}/${universe.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s  host=${hostIdx % HOSTS.length} blocked=${blockedUntil > Date.now()}`); }
     await sleep(SLEEP_MS);
@@ -222,8 +222,11 @@ if (!LIMIT && !process.env.SKIP_FLOW) {
   } catch (e) { console.warn('资金流/筹码补充失败（不影响评分数据）:', e.message); }
 }
 
-// ---------- 5. 复盘验证：收盘后验证上一交易日评分 > 80 的股票，结果写入 site/review.json ----------
+// ---------- 5. 活跃市值（指南针 0AMV 复刻）+ 复盘验证：先算活跃市值写入 site/amv.json，再验证昨日评分 > 80 ----------
 if (!LIMIT) {
+  try {
+    execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'amv.mjs')], { stdio: 'inherit', timeout: 5 * 60 * 1000 });
+  } catch (e) { console.warn('活跃市值计算失败（不影响评分数据）:', e.message); }
   try {
     execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'review.mjs')], { stdio: 'inherit', timeout: 60 * 1000 });
   } catch (e) { console.warn('复盘验证失败（不影响评分数据）:', e.message); }
