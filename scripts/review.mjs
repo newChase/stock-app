@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'site');
 const DATA_FILE = path.join(SITE, 'data.json');
 const REVIEW_FILE = path.join(SITE, 'review.json');
-const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20'];
+const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
 const MIN_SCORE = 80;       // 评分 > 80 才纳入验证
 const BAD_PCT = -4;         // 收盘跌幅 ≥ 4% → 走坏
 const MIN_FV = 60;          // 只统计流通市值 ≥ 60 亿（亿）

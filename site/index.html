@@ -148,7 +148,7 @@ tr:last-child td{border:none}
   border-radius:16px;display:flex;align-items:center;gap:5px}
 .chip-del{cursor:pointer;color:var(--muted);font-size:14px;line-height:1}
 .chip-del:hover{color:var(--red)}
-.seg{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;white-space:nowrap}
+.seg{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px}
 .row2{display:flex;gap:10px;padding:0 12px 8px;align-items:center;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .row2 label{display:flex;align-items:center;gap:4px}
 .row2 select{background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px}
@@ -200,16 +200,16 @@ tr:last-child td{border:none}
   <div class="row2 disc-row">
     <label title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> 仅任一策略≥80</label>
     <label title="个人账本：J&lt;0 或 当日跌≥3% 的买点明显亏损"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（J≥0 且当日&gt;-3%）</label>
-    <label title="个人账本：J≥70 的买点波动大、易追高"><input type="checkbox" id="f-j70" onchange="renderPick()"> 排除J≥70追高</label>
+    <label title="个人账本：J≥70 的买点波动大、易追高（主线突破不套用）"><input type="checkbox" id="f-j70" onchange="renderPick()"> 排除J≥70追高</label>
     <label title="个人账本：AMV 5日&lt;0 时买入平均收益为负"><input type="checkbox" id="f-amv" onchange="renderPick()"> AMV5日&lt;0不出手</label>
   </div>
   <details class="disc-box">
     <summary>🛡 交易纪律（来自个人账本复盘）</summary>
     <div class="disc-body">
-      <div><b>选股</b>：任一策略最高分≥80才重点看，&lt;60放弃；个人账本里B3高分为主时偏弱，优先B1/B2。</div>
-      <div><b>买点</b>：J&lt;0或当日跌≥3%不接飞刀；J≥70不追高；强势突破票只小仓独立止损。</div>
+      <div><b>选股</b>：任一策略最高分≥80才重点看，&lt;60放弃；个人账本里B3高分为主时偏弱，优先B1/B2；高盈亏比可看主线突破。</div>
+      <div><b>买点</b>：J&lt;0或当日跌≥3%不接飞刀；J≥70不追高（主线突破不套用）；强势突破票只小仓独立止损。</div>
       <div><b>仓位</b>：单只首仓≤3万（约10%总资产），单只总仓≤5万；最多1~2笔，<b>禁止≥3笔补仓摊平</b>。</div>
-      <div><b>止损/持有</b>：开仓前设-4%~-5%硬止损；不补亏损单；盈利单按趋势持有，目标8~14天。</div>
+      <div><b>止损/持有</b>：开仓前设-4%~-5%硬止损（主线突破按-6%）；不补亏损单；盈利单按趋势持有，目标8~14天（主线突破拿数周~数月，跌破MA20×3走）。</div>
       <div><b>环境/ETF</b>：AMV5日&lt;0新开仓减半或只看最高分≥80；主题ETF≤3~5万，不重仓短炒；短融ETF/逆回购作现金管理。</div>
       <div class="disc-foot">以上为个人历史成交复盘经验，不构成收益保证；小样本结论需结合策略回测。</div>
     </div>
@@ -336,6 +336,15 @@ const STRAT_DATA={
       {h:'交易参数',table:[['项目','内容'],['持仓','1-3天超短线'],['止损','偷袭失败立刻离场'],['信号强度','单针下20>单针下30']]},
       {h:'一票否决',p:'① 下跌趋势（股价低于BBI或均线空头）② 机构线<60 ③ 放量下跌（非洗盘）'},
     ]},
+  breakout:{title:'主线突破（高盈亏比）',color:'var(--blue)',
+    sections:[
+      {h:'定义',p:'来自投资账本牛人“欧奈尔杯柄”的主线龙头长持思路 + 2025~2026 年 1527 只主板 K 线回测。不追求高胜率（约33%），靠 −6% 小止损 + 持有趋势赢家（平均赢家 +19.1%）获得高盈亏比；适合做主升浪，不适合震荡市乱做。'},
+      {h:'入场条件（全部满足）',table:[['条件','要求'],['突破','收盘价 > 前 60 日最高价（不含今日）'],['平台紧凑','前 60 日振幅（最高−最低）/最低 ≤ 45%'],['放量','今日成交量 ≥ 前 20 日均量 × 1.5'],['中期趋势','收盘价 > MA60，且 MA60 高于 20 个交易日前的 MA60'],['环境门控','AMV（活跃市值）5 日变化 ≥ 0；<0 时全部封顶 35 分，暂停开仓'],['次日执行','次日开盘买入；若高开 > 5% 放弃，不追高；涨停封板/一字板不买'],['优先选择','当下主线板块（半导体、存储、AI硬件、有色等）的龙头或成交活跃股']]},
+      {h:'评分维度',table:[['维度','分值','说明'],['突破前60日新高','+40','未突破封顶 55 分'],['平台紧凑度','+20 / +15 / +8','振幅≤30% / ≤45% / ≤60%；>60% 0 分'],['量能（今日/前20日均量）','+20 / +16 / +8','≥2.0x / 1.5~2.0x / 1.2~1.5x'],['中期趋势','+20 / +8','收盘>MA60且MA60 20日上行 / 仅站上MA60'],['条件封顶','封顶 78','未同时满足全部入场条件时封顶 78 分（≥80 即完整信号）'],['环境门控','封顶 35','AMV 5日 < 0 时封顶 35 分（amv.mjs 写入）'],['不参与的项','—','MACD、资金流/筹码、AMV 涨跌加分不参与；主力出货、换手率风险、踩坑记忆照常生效']]},
+      {h:'止损与持有',table:[['项目','规则'],['初始止损','买入价下方 6%（按次日实际成交价计算；跳空/跌停可能滑点）'],['移动止盈','收盘价连续 3 个交易日跌破 MA20 → 次日开盘卖出'],['最长持有','120 个交易日'],['加仓','不补仓摊平；仅在已有浮盈且再次突破新平台时最多加 1 次'],['仓位','单只首仓≤3万（约10%总资产），总持仓不超过 3~5 只；单票风险≤总资金2%'],['参考目标','不设固定止盈；交易计划用 3R（约 +18%）作参考位'],['不套用','不套用“J≥70 不追高”过滤（突破日 J 值偏高是强势特征）']]},
+      {h:'回测统计（主板 1527 只，T+1，次日不追高开>5%）',table:[['区间','笔数','胜率','笔均收益','均赢/均亏','盈亏比','PF','均持'],['2025','1750','33.5%','+2.65%','+17.8% / −5.0%','3.57','1.80','17天'],['2026','718','30.1%','+1.56%','+17.7% / −5.4%','3.29','1.41','14天'],['全段 2025~2026','2424','32.8%','+2.73%','+19.1% / −5.2%','3.63','1.77','18天']]},
+      {h:'风险提示',p:'① 胜率仅约 1/3，连续小止损是常态，靠少数大赢家覆盖亏损；② 单笔最大亏损在回测中达 −15.5%（跳空/跌停），止损不是保证；③ 2024 年 AMV5日≥0 的天数为 0/242，规则全年空仓；不加 AMV 门控时 2026 年笔均仅 +0.07%、PF 1.02，所以门控不可少；④ 回测按每信号等权统计、未扣交易成本（约 0.1%/笔），不等于组合净值；⑤ 仅回测主板，不代表未来收益。'},
+    ]},
 };
 
 function switchStrat(key, el){
@@ -363,12 +372,12 @@ function renderStrat(key){
 
 // ===== 策略页补充按钮 =====
 document.getElementById('strat-tabs').innerHTML = [
-  ['b1','B1买点'],['b2','B2买点'],['b3','B3买点'],['brick','砖型图'],['needle','单针下20'],
+  ['b1','B1买点'],['b2','B2买点'],['b3','B3买点'],['brick','砖型图'],['needle','单针下20'],['breakout','主线突破'],
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=23"></script>
-<script src="templates-builtin.js?v=23"></script>
-<script src="app.js?v=23"></script>
+<script src="scorer.js?v=24"></script>
+<script src="templates-builtin.js?v=24"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

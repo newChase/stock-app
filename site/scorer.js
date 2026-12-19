@@ -220,11 +220,57 @@ function amvAdjust(chg, maDev, strategy){
   return {adj:0, items:[]};
 }
 
+// ===== 主线突破（高盈亏比）：源自投资账本牛人“欧奈尔杯柄”+ 2025~2026 主板回测 =====
+// 入场：60日新高 + 前60日振幅≤45% + 量≥1.5×20日均量 + 收盘>MA60且MA60 20日上行 + AMV5日≥0（amv.mjs 门控）
+// 止损 −6%；收盘连续3日跌破MA20 次日开盘卖；不加仓摊平
+const BREAKOUT = { HIGH_N: 60, TIGHT_N: 60, MAX_RANGE: 45, VOL_MIN: 1.5, MA_N: 60, MA_SLOPE: 20, STOP_PCT: 6, CAP_NEAR: 78, CAP_NOVOl: 55, CAP_AMV: 35 };
+function evalBreakout(dk){
+  const reasons=[];
+  const n=dk?dk.length:0;
+  const need=BREAKOUT.MA_N+BREAKOUT.MA_SLOPE;
+  if(n<need){ reasons.push({t:'K线不足'+need+'日（无法确认MA60及20日上行）',v:0}); return {score:0,reasons,sig:false}; }
+  const closes=dk.map(d=>d.close), highs=dk.map(d=>d.high), lows=dk.map(d=>d.low), vols=dk.map(d=>d.vol);
+  const i=n-1, lc=closes[i];
+  let s=0;
+  // 1) 突破前60日最高价（不含今日）+40
+  const priorHigh=Math.max(...highs.slice(i-BREAKOUT.HIGH_N,i));
+  const brk=lc>priorHigh;
+  if(brk){ s+=40; reasons.push({t:'突破60日新高（今收 '+lc.toFixed(2)+' > 前高 '+priorHigh.toFixed(2)+'）',v:+40}); }
+  else reasons.push({t:'未突破前60日高点（前高 '+priorHigh.toFixed(2)+'，今收 '+lc.toFixed(2)+'）',v:0});
+  // 2) 前60日平台紧凑度 +20/+15/+8
+  const tb=dk.slice(i-BREAKOUT.TIGHT_N,i);
+  const hi=Math.max(...tb.map(d=>d.high)), lo=Math.min(...tb.map(d=>d.low));
+  const rangePct=lo>0?(hi-lo)/lo*100:999;
+  if(rangePct<=30){ s+=20; reasons.push({t:'60日平台紧凑（振幅 '+rangePct.toFixed(1)+'% ≤30%）',v:+20}); }
+  else if(rangePct<=BREAKOUT.MAX_RANGE){ s+=15; reasons.push({t:'60日平台较紧凑（振幅 '+rangePct.toFixed(1)+'% ≤45%）',v:+15}); }
+  else if(rangePct<=60){ s+=8; reasons.push({t:'60日振幅偏大（'+rangePct.toFixed(1)+'%，回测要求≤45%）',v:+8}); }
+  else reasons.push({t:'60日平台过松（振幅 '+rangePct.toFixed(1)+'% >60%）',v:0});
+  // 3) 放量 +20/+16/+8
+  const avg20=vols.slice(i-20,i).reduce((a,b)=>a+b,0)/20;
+  const vr=avg20>0?vols[i]/avg20:0;
+  if(vr>=2){ s+=20; reasons.push({t:'倍量突破（今日量 '+vr.toFixed(2)+'x 20日均量）',v:+20}); }
+  else if(vr>=BREAKOUT.VOL_MIN){ s+=16; reasons.push({t:'放量突破（今日量 '+vr.toFixed(2)+'x 20日均量）',v:+16}); }
+  else if(vr>=1.2){ s+=8; reasons.push({t:'量能不足（'+vr.toFixed(2)+'x，回测要求≥1.5x）',v:+8}); }
+  else reasons.push({t:'未放量（'+vr.toFixed(2)+'x，回测要求≥1.5x）',v:0});
+  // 4) 中期趋势：收盘>MA60 且 MA60 20日上行 +20；仅站上MA60 +8
+  const ma60=closes.slice(i-BREAKOUT.MA_N+1,i+1).reduce((a,b)=>a+b,0)/BREAKOUT.MA_N;
+  const ma60p=closes.slice(i-BREAKOUT.MA_N-BREAKOUT.MA_SLOPE+1,i-BREAKOUT.MA_SLOPE+1).reduce((a,b)=>a+b,0)/BREAKOUT.MA_N;
+  const above=lc>ma60, rising=ma60>ma60p;
+  if(above&&rising){ s+=20; reasons.push({t:'中期趋势向上（收盘>MA60 且 MA60 20日上行）',v:+20}); }
+  else if(above){ s+=8; reasons.push({t:'站上MA60但MA60未上行（回测要求20日上行）',v:+8}); }
+  else reasons.push({t:'收盘在MA60下方（趋势不符）',v:0});
+  const sig=brk&&rangePct<=BREAKOUT.MAX_RANGE&&vr>=BREAKOUT.VOL_MIN&&above&&rising;
+  if(!brk&&s>BREAKOUT.CAP_NOVOl){ reasons.push({t:'未突破前60日高点（主线突破要求当日创60日新高，封顶'+BREAKOUT.CAP_NOVOl+'分）',v:BREAKOUT.CAP_NOVOl-s}); s=BREAKOUT.CAP_NOVOl; }
+  else if(!sig&&s>BREAKOUT.CAP_NEAR){ reasons.push({t:'未完全满足突破条件（需：60日新高、振幅≤45%、量≥1.5x、收盘>MA60且MA60上行，封顶'+BREAKOUT.CAP_NEAR+'分）',v:BREAKOUT.CAP_NEAR-s}); s=BREAKOUT.CAP_NEAR; }
+  return {score:Math.max(0,Math.min(100,s)),reasons,sig,metrics:{priorHigh,rangePct,volRatio:vr,ma60,ma60p}};
+}
+
 // ===== 交易计划：止损价 / 止盈价（依据 strategies/*.md 的止损与盈亏比规则；详情页与选股列表共用）=====
 // 策略 → 盈亏比(R 倍数)：B1 ≥3:1；B2 2:1；砖型图 max(+5%, 1.5R)；单针下20 1.5R；
-// B3 规则本身"不设固定止盈，不破止损一直拿"（涨了后出现放量阴线减仓50%），这里用 2R 给一个参考止盈价
-const PLAN_KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20'];
-const PLAN_RR = { B1: 3, B2: 2, B3: 2, 砖型图: 1.5, 单针下20: 1.5 };
+// B3 规则本身"不设固定止盈，不破止损一直拿"（涨了后出现放量阴线减仓50%），这里用 2R 给一个参考止盈价；
+// 主线突破：−6% 硬止损，不设固定止盈（用 3R 参考，回测平均赢家 +19%）
+const PLAN_KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
+const PLAN_RR = { B1: 3, B2: 2, B3: 2, 砖型图: 1.5, 单针下20: 1.5, 主线突破: 3 };
 function findB2Bar(bars) {
   for (let i = bars.length - 2; i >= Math.max(1, bars.length - 9); i--) {
     const chg = (bars[i].close - bars[i - 1].close) / bars[i - 1].close * 100;
@@ -244,6 +290,7 @@ function calcTradePlan(bars, key) {
     const b2 = findB2Bar(bars);
     if (b2) { altStop = +((b2.open + b2.close) / 2).toFixed(2); altLabel = 'B2大阳线中间值（' + b2.date + '）'; }
   }
+  else if (key === '主线突破') { stop = +(buy * (1 - BREAKOUT.STOP_PCT / 100)).toFixed(2); }
   if (!(stop < buy)) stop = +(buy * 0.97).toFixed(2);
   stop = +stop.toFixed(2);
   if (altStop != null) { altStop = +altStop.toFixed(2); if (altStop >= buy) altStop = null; }
@@ -567,6 +614,11 @@ function scoreStock(dk, wk, meta){
   if(weekPos==='白线之上'){needleS+=10;needleR.push({t:'周线白线之上',v:+10});}
   let needleFinal=Math.max(0,Math.min(100,needleS));
 
+  // --- 主线突破（高盈亏比）：纯量价评分，不叠加 MACD / 资金筹码 / AMV 加减分；AMV5日门控由 amv.mjs 执行 ---
+  const bo=evalBreakout(dk);
+  let breakFinal=bo.score;
+  const breakR=bo.reasons;
+
   // --- MACD 辅助打分：只作用于 B1/B2/B3（砖型图/单针下20 有自己的否决项，不叠加）---
   // 一票否决的策略保持 0 分；加分后封顶 100。MACD 明细单独放在 macdReasons，由页面拼到 B1/B2/B3 卡片里
   const ms=macdSignals(dk);
@@ -630,6 +682,7 @@ function scoreStock(dk, wk, meta){
   }
 
   // --- 主力出货六种方式：HIGH 一票否决（全部策略 0 分）；MEDIUM 每条 −30（全部策略，叠加封底 0）---
+  // 主线突破为纯量价评分，也适用主力出货扣分（日线形态风险）
   const dist=detectDistribution(dk);
   const distVeto=dist.high.length>0;
   const distMed=dist.medium.length;
@@ -638,12 +691,12 @@ function scoreStock(dk, wk, meta){
   if (distItems.length){
     const dp=(fin)=>distVeto?0:Math.max(0,Math.min(100,fin-distMed*DIST.MEDIUM_PEN));
     b1Final=distVeto?0:(b1Vetoed?0:dp(b1Final));
-    b2Final=dp(b2Final); b3Final=dp(b3Final); brickFinal=dp(brickFinal); needleFinal=dp(needleFinal);
-    for (const rs of [b1reasons,b2reasons,b3reasons,brickR,needleR]) for (const r of distReasons) rs.push(r);
+    b2Final=dp(b2Final); b3Final=dp(b3Final); brickFinal=dp(brickFinal); needleFinal=dp(needleFinal); breakFinal=dp(breakFinal);
+    for (const rs of [b1reasons,b2reasons,b3reasons,brickR,needleR,breakR]) for (const r of distReasons) rs.push(r);
   }
 
   // Best strategy
-  const scores={B1:b1Final,B2:b2Final,B3:b3Final,砖型图:brickFinal,单针下20:needleFinal};
+  const scores={B1:b1Final,B2:b2Final,B3:b3Final,砖型图:brickFinal,单针下20:needleFinal,主线突破:breakFinal};
   const best=Object.entries(scores).sort((a,b)=>b[1]-a[1])[0];
 
   return {
@@ -656,7 +709,8 @@ function scoreStock(dk, wk, meta){
       B2:{score:b2Final,reasons:b2reasons},
       B3:{score:b3Final,reasons:b3reasons},
       砖型图:{score:brickFinal,reasons:brickR},
-      单针下20:{score:needleFinal,reasons:needleR}
+      单针下20:{score:needleFinal,reasons:needleR},
+      主线突破:{score:breakFinal,reasons:breakR}
     }
   };
 }
@@ -708,4 +762,4 @@ function shapeSimilarity(a, b) {
   return Math.round(1000 * Math.max(0, Math.min(1, sim))) / 1000;
 }
 
-if (typeof module !== 'undefined') module.exports = { scoreStock, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, detectAuxPatterns, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };
+if (typeof module !== 'undefined') module.exports = { scoreStock, evalBreakout, BREAKOUT, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, detectAuxPatterns, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };

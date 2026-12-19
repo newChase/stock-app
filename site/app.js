@@ -1,8 +1,8 @@
 // ===== 状态 =====
-const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20'];
+const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
 const WEEK_TXT = ['黄线之下', '黄线之上', '白线之上', '数据不足'];
 let DATA = null;                 // data.json 全市场评分结果
-let curStrat = -1;               // -1 = 综合最高分，0..4 = 指定策略
+let curStrat = -1;               // -1 = 综合最高分，0..5 = 指定策略
 let pickLimit = 50;
 let currentDetail = null;
 let watchlist = JSON.parse(localStorage.getItem('watchlist2') || '[]');
@@ -86,9 +86,10 @@ function amv5Change() {
 }
 function discTags(r) {
   const out = [];
+  const bo = r.s && r.s[5] >= 80;   // 主线突破：J 值偏高是强势特征，不套用“J≥70 不追高”提示
   if (r.j != null && r.j < 0) out.push(`<span class="tag r">J&lt;0 未止跌</span>`);
   if (r.g != null && r.g <= -3) out.push(`<span class="tag r">当日跌${Math.abs(r.g).toFixed(1)}% 勿接</span>`);
-  if (r.j != null && r.j >= 70) out.push(`<span class="tag y">J≥70 不追高</span>`);
+  if (r.j != null && r.j >= 70 && !bo) out.push(`<span class="tag y">J≥70 不追高</span>`);
   return out.join('');
 }
 function discAmvHtml() {
@@ -103,16 +104,17 @@ function discAmvHtml() {
 }
 function discDetailHtml(r) {
   const maxS = Math.max(...r.s);
+  const boBest = r.s && r.s[5] >= 80 && r.s[5] >= maxS;
   const a5 = amv5Change();
   const row = (cls, k, v) => `<div class="detail-row"><span class="detail-key">${k}</span><span class="detail-val ${cls}">${v}</span></div>`;
   const rows = [];
   rows.push(row(maxS >= 80 ? 'disc-ok' : maxS >= 60 ? 'disc-warn' : 'disc-bad', '最高分', `${maxS} 分 · ${maxS >= 80 ? '✓ ≥80，重点候选' : maxS >= 60 ? '⚠ 60~80，需额外确认' : '✕ <60，建议放弃'}`));
   const j = r.j;
-  rows.push(row(j == null ? '' : j < 0 ? 'disc-bad' : j <= 40 ? 'disc-ok' : j < 70 ? 'disc-warn' : 'disc-bad', 'KDJ-J', j == null ? '-' : `${j.toFixed(1)} · ${j < 0 ? '超跌未止跌，不接飞刀' : j <= 40 ? '0~40 相对较优' : j < 70 ? '40~70 偏高' : '≥70 不追高'}`));
+  rows.push(row(j == null ? '' : j < 0 ? 'disc-bad' : j <= 40 ? 'disc-ok' : j < 70 ? 'disc-warn' : boBest ? 'disc-warn' : 'disc-bad', 'KDJ-J', j == null ? '-' : `${j.toFixed(1)} · ${j < 0 ? '超跌未止跌，不接飞刀' : j <= 40 ? '0~40 相对较优' : j < 70 ? '40~70 偏高' : boBest ? '≥70 强势突破可接受（主线突破不套用追高过滤）' : '≥70 不追高'}`));
   const g = r.g;
   rows.push(row(g == null ? '' : g <= -3 ? 'disc-bad' : g < 0 ? 'disc-warn' : 'disc-ok', '当日涨跌', g == null ? '-' : `${g >= 0 ? '+' : ''}${g.toFixed(2)}% · ${g <= -3 ? '跌超3%，勿接飞刀' : g < 0 ? '下跌日，等止跌确认' : '非下跌日'}`));
-  rows.push(row(a5 == null ? '' : a5 < 0 ? 'disc-warn' : 'disc-ok', 'AMV 5日', a5 == null ? '加载中…' : `${a5 > 0 ? '+' : ''}${a5.toFixed(2)}% · ${a5 < 0 ? '环境偏弱：新开仓减半，只做最高分≥80' : '环境正常'}`));
-  rows.push(`<div class="plan-note">仓位：单只首仓≤3万、单只总仓≤5万、最多2笔；<b>禁止≥3笔摊平补仓</b>。止损：参考交易计划，亏损 -4%~-5% 坚决处理；盈利单按趋势持有，目标 8~14 天，不 1~2 天乱卖。</div>`);
+  rows.push(row(a5 == null ? '' : a5 < 0 ? 'disc-warn' : 'disc-ok', 'AMV 5日', a5 == null ? '加载中…' : `${a5 > 0 ? '+' : ''}${a5.toFixed(2)}% · ${a5 < 0 ? (boBest ? '环境偏弱：主线突破暂停开仓（要求 AMV5日≥0）' : '环境偏弱：新开仓减半，只做最高分≥80') : '环境正常'}`));
+  rows.push(`<div class="plan-note">仓位：单只首仓≤3万、单只总仓≤5万、最多2笔；<b>禁止≥3笔摊平补仓</b>。止损：参考交易计划，亏损 -4%~-5% 坚决处理（主线突破按 −6%）；盈利单按趋势持有，目标 8~14 天（主线突破可持有数周~数月），不 1~2 天乱卖。</div>`);
   return `<div class="card" style="margin:0 0 12px">
     <h3>🛡 交易纪律检查 <span style="font-size:11px;font-weight:400;color:var(--muted)">（来自个人账本复盘）</span></h3>
     ${rows.join('')}
@@ -121,7 +123,7 @@ function discDetailHtml(r) {
 
 // ===== 选股页 =====
 function renderSeg() {
-  $('pick-seg').innerHTML = [-1, 0, 1, 2, 3, 4].map(i =>
+  $('pick-seg').innerHTML = [-1, ...KEYS.map((_, i) => i)].map(i =>
     `<button class="btn btn-sm ${curStrat === i ? 'btn-primary' : 'btn-ghost'}" onclick="setStrat(${i})">${i < 0 ? '综合' : KEYS[i]}</button>`).join('');
 }
 function setStrat(i) { curStrat = i; pickLimit = 50; renderSeg(); renderPick(); $('page-pick').scrollTop = 0; }
@@ -208,10 +210,13 @@ function renderPick() {
     (dropTxt ? `<br>已剔除：${dropTxt}` : '');
   const a5 = amv5Change();
   const amvWeak = $('f-amv') && $('f-amv').checked && a5 != null && a5 < 0;
+  const boBlocked = curStrat === 5 && a5 != null && a5 < 0;
   el.innerHTML = list.slice(0, pickLimit).map(r => itemHtml(r, scoreOf(r), curStrat < 0 ? bestLabel(r) : KEYS[curStrat])).join('')
-    || (amvWeak
-      ? `<div class="empty">⚠ AMV 5日 ${a5.toFixed(2)}% 市场偏弱，纪律过滤「AMV5日<0不出手」已暂停开仓<br>可取消该过滤查看候选，或等环境转强再出手</div>`
-      : `<div class="empty">没有符合条件的股票，试试降低最低分或取消部分纪律过滤</div>`);
+    || (boBlocked
+      ? `<div class="empty">⚠ 主线突破要求 AMV 5日≥0，当前 AMV 5日 ${a5.toFixed(2)}% 环境偏弱，策略暂停开仓（全部封顶 35 分）<br>可切到其他策略，或等 AMV 5日转正后再看</div>`
+      : amvWeak
+        ? `<div class="empty">⚠ AMV 5日 ${a5.toFixed(2)}% 市场偏弱，纪律过滤「AMV5日<0不出手」已暂停开仓<br>可取消该过滤查看候选，或等环境转强再出手</div>`
+        : `<div class="empty">没有符合条件的股票，试试降低最低分或取消部分纪律过滤</div>`);
   $('more').style.display = list.length > pickLimit ? '' : 'none';
   scanSyncLabel();
 }
@@ -270,7 +275,7 @@ async function refreshScanStatus(initial) {
     } else if (st.exitCode != null && st.exitCode !== 0) {
       scanSetUi(`❌ ${st.phase || '扫描失败'}`, false);
     } else {
-      scanSetUi(`数据日期 ${DATA ? DATA.date : '-'} · 每次扫描全部 5 个策略，完成后自动显示当前所选策略结果（约 3~9 分钟）`, false);
+      scanSetUi(`数据日期 ${DATA ? DATA.date : '-'} · 每次扫描全部 6 个策略，完成后自动显示当前所选策略结果（约 3~9 分钟）`, false);
     }
   }
   return true;
@@ -578,6 +583,7 @@ const PLAN_RULES = [
   { key: 'B3', hold: '趋势持有，不破止损不走', rr: 2, stopType: 'B3阳线最低价；备选为B2大阳线中间值', note: 'B3 规则本身不设固定止盈：不破止损一直拿，涨了后出现放量阴线减仓50%；这里按 2R 给出参考止盈价。' },
   { key: '砖型图', hold: '4-6个交易日', rr: 1.5, stopType: '今日K线最低价；2日不涨就走', note: '脱离成本区5%以上止盈，最多持4-6天，不恋战。' },
   { key: '单针下20', hold: '1-3个交易日', rr: 1.5, stopType: '跌破今日最低价即偷袭失败', note: '超短线，失败立刻离场；大盘或个股放量下跌时不要用此策略。' },
+  { key: '主线突破', hold: '趋势持有（回测均持约18天，最长120天）', rr: 3, stopType: '买入价下方6%（按次日实际成交价计算；次日高开>5%放弃）', note: '来自牛人“欧奈尔杯柄”+2025~2026主板回测：60日新高 + 前60日振幅≤45% + 量≥1.5×20日均量 + 收盘>MA60且MA60 20日上行 + AMV5日≥0。买入价下方6%硬止损；收盘连续3个交易日跌破MA20，次日开盘卖出；不补仓摊平，浮盈且再次突破新平台最多加1次。回测胜率约33%、盈亏比3.63，靠少数大赢家赚钱，必须严格执行止损；不套用J≥70追高过滤。' },
 ];
 let planIdx = -1;
 
@@ -634,7 +640,7 @@ function renderPlanCard() {
     <div class="detail-row"><span class="detail-key">止损价</span><span class="detail-val plan-bad">¥${p.stop.toFixed(2)}（−${p.riskPct.toFixed(1)}%）</span></div>
     <div class="detail-row"><span class="detail-key">止损依据</span><span class="detail-val" style="font-weight:400;font-size:12px">${p.rule.stopType}</span></div>
     ${p.altStop != null ? `<div class="detail-row"><span class="detail-key">备选止损 · ${p.altLabel}</span><span class="detail-val">¥${p.altStop.toFixed(2)}（−${((p.buy - p.altStop) / p.buy * 100).toFixed(1)}%）</span></div>` : ''}
-    <div class="detail-row"><span class="detail-key">止盈价（目标价）</span><span class="detail-val">${p.target != null ? `<span class="plan-ok">¥${p.target.toFixed(2)}（+${((p.target / p.buy - 1) * 100).toFixed(1)}%）</span>　盈亏比 ${p.rule.rr}:1${p.rule.key === 'B3' ? '（参考位）' : ''}` : '不设固定止盈，不破止损持有'}</span></div>
+    <div class="detail-row"><span class="detail-key">止盈价（目标价）</span><span class="detail-val">${p.target != null ? `<span class="plan-ok">¥${p.target.toFixed(2)}（+${((p.target / p.buy - 1) * 100).toFixed(1)}%）</span>　盈亏比 ${p.rule.rr}:1${(p.rule.key === 'B3' || p.rule.key === '主线突破') ? '（参考位）' : ''}` : '不设固定止盈，不破止损持有'}</span></div>
     <div class="detail-row"><span class="detail-key">建议持有</span><span class="detail-val">${p.rule.hold}</span></div>
     <div class="detail-row"><span class="detail-key">建议仓位（单笔风险≤总资金2%）</span><span class="detail-val">${p.shares > 0 ? `${p.shares} 股 ≈ ¥${Math.round(p.amount).toLocaleString()}（占总资金 ${p.posPct.toFixed(1)}%）` : '资金不足，按规则 1 手也无法买入'}</span></div>
     <div class="detail-row"><span class="detail-key">触发止损最大亏损</span><span class="detail-val">${p.shares > 0 ? `约 ¥${Math.round(p.maxLoss).toLocaleString()}（总资金 ${p.maxLossPct.toFixed(2)}%）` : '—'}</span></div>
@@ -725,7 +731,7 @@ function renderMemCard() {
     <div class="detail-row"><span class="detail-key">形态截止日 <span style="font-size:10px;color:var(--muted)">（在K线图上点某天可改）</span></span><span class="detail-val" id="mem-date-txt">${info.date}${info.date === kState.day[kState.day.length - 1].date ? '（最新）' : '（历史）'}</span></div>
     <div style="display:flex;gap:6px;margin-top:8px">
       <input id="tpl-name" class="plan-cap" style="flex:1;min-width:0;text-align:left" placeholder="模板名，如 B1-缩量十字" maxlength="20">
-      <select id="tpl-type" class="plan-cap" style="width:78px;text-align:left"><option>B1</option><option>B2</option><option>B3</option><option>砖型图</option><option>单针</option><option>其他</option></select>
+      <select id="tpl-type" class="plan-cap" style="width:78px;text-align:left"><option>B1</option><option>B2</option><option>B3</option><option>砖型图</option><option>单针</option><option>主线突破</option><option>其他</option></select>
     </div>
     <div style="display:flex;gap:6px;margin-top:8px">
       <button class="btn btn-ghost btn-sm" style="flex:1" onclick="savePosTemplate()">⭐ 存为经典模板</button>
@@ -784,7 +790,7 @@ function openDetail(code) {
   const avGen = r.av || 0, avB2 = r.av2 != null ? r.av2 : avGen;
   const fundAdjHtml = (() => {
     const parts = [];
-    if (fu.items.length) parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">资金筹码调整（B1/B3/砖型图/单针下20 合计 ${fu.adj > 0 ? '+' : ''}${fu.adj}）</div>` + fu.items.map(x => adjItem(x.t, x.v)).join(''));
+    if (fu.items.length) parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">资金筹码调整（B1/B3/砖型图/单针下20 合计 ${fu.adj > 0 ? '+' : ''}${fu.adj}；主线突破不参与）</div>` + fu.items.map(x => adjItem(x.t, x.v)).join(''));
     if (r.fa2 != null) parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">B2 单独：资金筹码调整 合计 ${fuB2.adj > 0 ? '+' : ''}${fuB2.adj}（B2 只保留筹码项）</div>` + (fuB2.items.length ? fuB2.items.map(x => adjItem(x.t, x.v)).join('') : `<div class="plan-note">无加减分</div>`));
     if (avGen || avB2) {
       parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">活跃市值调整（市场环境）</div>`);
@@ -885,7 +891,7 @@ function openDetail(code) {
     <div id="plan-card"></div>
     <div id="mem-card"></div>
     <div class="card" style="margin:0 0 12px">
-      <h3>各策略评分 <span style="font-size:11px;font-weight:400;color:var(--muted)">（B1/B2/B3 含 MACD 调整${trisk.pen < 0 ? '；全部含换手率风险扣分 ' + trisk.pen : ''}${(r.dh || r.dm) ? '；主力出货' + (r.dh ? '一票否决 0 分' : ' −' + r.dm * DIST.MEDIUM_PEN) : ''}${adjNote}）</span></h3>
+      <h3>各策略评分 <span style="font-size:11px;font-weight:400;color:var(--muted)">（B1/B2/B3 含 MACD 调整；主线突破为纯量价评分，不含 MACD/资金/AMV 加减分（AMV 仅做5日门控）${trisk.pen < 0 ? '；全部含换手率风险扣分 ' + trisk.pen : ''}${(r.dh || r.dm) ? '；主力出货' + (r.dh ? '一票否决 0 分' : ' −' + r.dm * DIST.MEDIUM_PEN) : ''}${adjNote}）</span></h3>
       ${KEYS.map((k, i) => `<div class="detail-row"><span class="detail-key">${k}</span>
           <span class="detail-val" style="color:${scoreColor(r.s[i])}">${r.s[i]}分 ${r.s[i] >= 70 ? '⭐' : r.s[i] >= 50 ? '👀' : '⚠️'}</span>
         </div>`).join('')}
@@ -1138,6 +1144,8 @@ async function loadData() {
     const res = await fetch('data.json?t=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     DATA = await res.json();
+    // 兼容旧数据（旧 data.json 只有 5 个策略，等待下一轮扫描补齐第 6 个）
+    if (Array.isArray(DATA.stocks)) DATA.stocks.forEach(r => { r.s = Array.isArray(r.s) ? r.s.slice() : []; while (r.s.length < KEYS.length) r.s.push(0); });
     $('date-badge').textContent = genBadgeText();
     loadReview();
     renderPick();

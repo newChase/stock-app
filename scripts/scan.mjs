@@ -1,4 +1,4 @@
-// 全市场扫描：一次性拉取全部 A 股日线 -> 计算五个策略评分 -> 输出 site/data.json
+// 全市场扫描：一次性拉取全部 A 股日线 -> 计算六个策略评分 -> 输出 site/data.json
 // 数据源：腾讯行情（qt.gtimg.cn 股票池 + fqkline 前复权日线）
 // 腾讯 WAF 对批量请求会临时拦截（返回 501 HTML），这里通过多主机轮换 + 全局冷却退避来自动恢复
 // 用法: node scripts/scan.mjs [--limit N]   (--limit 仅用于本地快速试跑)
@@ -116,7 +116,7 @@ function toWeekly(dk) {
 
 // ---------- 3. 主流程 ----------
 const WEEK = { 白线之上: 2, 黄线之上: 1, 黄线之下: 0, 数据不足: -1 };
-const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20'];
+const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
 const r1 = x => Math.round(x * 100) / 100;
 
 console.log('加载股票池…');

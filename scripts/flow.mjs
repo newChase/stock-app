@@ -154,7 +154,9 @@ if (REAPPLY) {
 // 应用/更新「资金筹码调整」：base = 调整前分数（b 备份），重复运行不会叠加；base 为 0（含一票否决）的策略保持 0
 // B2 使用独立的资金筹码调整（只保留筹码项，资金流对 B2 两段行情方向相反），其余策略共用一个调整值；r.fa 存通用值，r.fa2 存 B2 值（不同时）
 // 活跃市值调整 r.av / r.av2 由 scripts/amv.mjs 在其后按同一 base 重算（r.b 始终保留），重复运行不叠加
-const KEYS = Array.isArray(d.keys) && d.keys.length === 5 ? d.keys : ['B1', 'B2', 'B3', '砖型图', '单针下20'];
+// 主线突破为纯量价策略：不叠加资金筹码与 AMV 加减分；AMV 只做 5 日门控（r.bk=0 时封顶 35，由 amv.mjs 写入）
+const KEYS = Array.isArray(d.keys) && d.keys.length >= 5 ? d.keys : ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
+const boIdx = KEYS.indexOf('主线突破');
 let adjN = 0; const dist = {};
 // B3 非小阳线封顶 70 分在资金加分后仍须成立（否则资金加分可把 70 抬到 80+，绕过回测校准）
 const b3NonSmallYang = r => {
@@ -166,13 +168,14 @@ for (const r of d.stocks) {
   const base = r.b || r.s;
   const adjGen = fundAdjust(r).adj;
   const adjB2 = fundAdjust(r, 'B2').adj;
-  const adjs = KEYS.map(k => k === 'B2' ? adjB2 : adjGen);
+  const adjs = KEYS.map(k => k === 'B2' ? adjB2 : k === '主线突破' ? 0 : adjGen);
   r.b = base; r.fa = adjGen;
   if (adjB2 !== adjGen) r.fa2 = adjB2; else delete r.fa2;
   const av = r.av || 0, av2 = r.av2 != null ? r.av2 : av;
-  const avs = KEYS.map(k => k === 'B2' ? av2 : av);
-  r.s = base.map((v, i) => v > 0 ? Math.max(0, Math.min(100, v + adjs[i] + avs[i])) : 0);
+  const avs = KEYS.map(k => k === 'B2' ? av2 : k === '主线突破' ? 0 : av);
+  r.s = base.map((v, i) => v > 0 ? Math.max(0, Math.min(100, v + (adjs[i] || 0) + (avs[i] || 0))) : 0);
   if (r.s[2] > 70 && b3NonSmallYang(r)) r.s[2] = 70;
+  if (boIdx >= 0 && r.s.length > boIdx && r.bk === 0) r.s[boIdx] = Math.min(r.s[boIdx], 35);
   if (adjGen) { adjN++; dist[adjGen] = (dist[adjGen] || 0) + 1; }
 }
 d.flowAt = new Date().toISOString();

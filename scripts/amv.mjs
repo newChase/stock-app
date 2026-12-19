@@ -148,7 +148,10 @@ console.log(`amv: ${last.d} 点位 ${last.l} 日涨跌 ${last.c > 0 ? '+' : ''}$
 const hist20 = hist.slice(-20);
 const ma20 = hist20.length ? hist20.reduce((s, x) => s + x.l, 0) / hist20.length : null;
 const maDev = ma20 ? (last.l / ma20 - 1) * 100 : null;
-const keys5 = Array.isArray(d.keys) && d.keys.length === 5 ? d.keys : ['B1', 'B2', 'B3', '砖型图', '单针下20'];
+// AMV 5日变化：主线突破的入场环境门控（回测：AMV5日≥0 才出手；<0 封顶 35 分）
+const a5 = hist.length >= 6 && hist[hist.length - 6].l > 0 ? (last.l / hist[hist.length - 6].l - 1) * 100 : null;
+const keysN = Array.isArray(d.keys) && d.keys.length >= 5 ? d.keys : ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
+const boIdx = keysN.indexOf('主线突破');
 const b3Cap = r => {
   if (r.b3c === 1) return true;
   const rs = d.details && d.details[r.c] && d.details[r.c].B3;
@@ -158,18 +161,36 @@ let avN = 0; const avDist = {};
 for (const r of d.stocks) {
   const genFa = r.fa || 0, b2Fa = r.fa2 != null ? r.fa2 : genFa;
   const prevGen = r.av || 0, prevB2 = r.av2 != null ? r.av2 : prevGen;
-  const base = r.b ? r.b : r.s.map((v, i) => Math.max(0, v - (keys5[i] === 'B2' ? prevB2 : prevGen)));
+  const base = r.b ? r.b : r.s.map((v, i) => Math.max(0, v - (keysN[i] === 'B2' ? prevB2 : keysN[i] === '主线突破' ? 0 : prevGen)));
   const avGen = amvAdjust(last.c, maDev, 'B1').adj;
   const avB2 = amvAdjust(last.c, maDev, 'B2').adj;
   r.av = avGen;
   if (avB2 !== avGen) r.av2 = avB2; else delete r.av2;
   r.s = base.map((v, i) => {
     if (!(v > 0)) return 0;
-    const fa = keys5[i] === 'B2' ? b2Fa : genFa;
-    const av = keys5[i] === 'B2' ? avB2 : avGen;
+    const k = keysN[i];
+    // 主线突破为纯量价策略：AMV 只做 5 日门控，不叠加当日/均线加减分
+    const fa = k === 'B2' ? b2Fa : k === '主线突破' ? 0 : genFa;
+    const av = k === 'B2' ? avB2 : k === '主线突破' ? 0 : avGen;
     return Math.max(0, Math.min(100, v + fa + av));
   });
   if (r.s[2] > 70 && b3Cap(r)) r.s[2] = 70;
+  if (boIdx >= 0 && r.s.length > boIdx) {
+    const raw = r.s[boIdx] || 0;
+    if (a5 == null) { delete r.bk; }
+    else {
+      r.bk = a5 < 0 ? 0 : 1;
+      if (a5 < 0) r.s[boIdx] = Math.min(raw, 35);
+    }
+    const det = d.details && d.details[r.c] && d.details[r.c]['主线突破'];
+    if (Array.isArray(det) && a5 != null) {
+      const kept = det.filter(x => !/^AMV 5日/.test(String(Array.isArray(x) ? x[0] : (x && x.t) || '')));
+      kept.push(a5 < 0
+        ? ['AMV 5日 ' + a5.toFixed(2) + '% <0（环境不符：主线突破暂停开仓，封顶35分）', 35 - raw]
+        : ['AMV 5日 ' + (a5 > 0 ? '+' : '') + a5.toFixed(2) + '% ≥0（环境符合，不额外加减分）', 0]);
+      d.details[r.c]['主线突破'] = kept;
+    }
+  }
   if (avGen) { avN++; avDist[avGen] = (avDist[avGen] || 0) + 1; }
 }
 d.amvAt = new Date().toISOString();
