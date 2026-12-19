@@ -255,6 +255,27 @@ function calcTradePlan(bars, key) {
   return { buy, stop, altStop, altLabel, risk, riskPct: risk / buy * 100, target, rr };
 }
 
+// ===== 辅助形态（两段行情回测后接入）：B1 多方炮 / 锤子线 / 四分之三阴量线 =====
+function detectAuxPatterns(dk){
+  const out={dfp:false,hammer:false,yz34:false};
+  const n=dk?dk.length:0; if(n<22) return out;
+  const o=dk.map(d=>d.open),c=dk.map(d=>d.close),h=dk.map(d=>d.high),l=dk.map(d=>d.low),v=dk.map(d=>d.vol);
+  const i=n-1,p=n-2,p2=n-3;
+  const ma20=c.slice(n-20).reduce((a,b)=>a+b,0)/20;
+  const rng=h[i]-l[i],body=Math.abs(c[i]-o[i]);
+  const upper=h[i]-Math.max(o[i],c[i]),lower=Math.min(o[i],c[i])-l[i];
+  // 锤子线（下降趋势）：小实体、下影≥2倍实体、上影很小，且收盘在20日均线下方
+  if(rng>0&&body>0&&body<=0.35*rng&&lower>=2*body&&upper<=Math.max(0.15*rng,0.2*body)&&c[i]<ma20) out.hammer=true;
+  // 多方炮（允许中间为阴线或十字星、缩量，第三根阳线收盘高于第一根阳线收盘）
+  const midBearOrDoji=c[p]<o[p]||Math.abs(c[p]-o[p])<=0.15*(h[p]-l[p]);
+  out.dfp=!!(c[p2]>o[p2]&&midBearOrDoji&&c[i]>o[i]&&v[p]<v[p2]&&c[i]>c[p2]);
+  // 四分之三阴量线：前一天放量阳线突破前10日平台高，今日收阴且量能为昨日的50%~100%
+  const pv20=v.slice(p-20,p).reduce((a,b)=>a+b,0)/20;
+  const prevHigh10=Math.max(...h.slice(p-10,p));
+  out.yz34=!!(c[p]>o[p]&&pv20>0&&v[p]>=1.5*pv20&&c[p]>prevHigh10&&c[i]<o[i]&&v[i]>0.5*v[p]&&v[i]<1.0*v[p]);
+  return out;
+}
+
 // ===== 主力出货六种方式（templates/stock-pattern-buy/strategies/auxiliary/主力出货的五种方式.md + SKILL.md 一票否决项）=====
 // 只用量、价、位置三要素；HIGH → 该股所有策略一票否决 0 分，MEDIUM → 每条 −30 分（全部策略）
 // 出货信号解除：之后（不含出货当天）收盘价已站上出货阴线最高点
@@ -569,6 +590,23 @@ function scoreStock(dk, wk, meta){
     b3Final=70;
   }
 
+  // --- 辅助形态（auxiliary 文档；两段行情回测后仅保留两项）：只影响对应策略，封顶/出货扣分在之后继续生效 ---
+  const aux=detectAuxPatterns(dk);
+  const addAux=(reasons,fin,delta,label)=>{ if(!delta) return fin; reasons.push({t:label,v:delta}); return Math.max(0,Math.min(100,fin+delta)); };
+  if(!b1Vetoed){
+    // B1 多方炮：B1 分数≥65 时 +5（回测两段次日超额均正）
+    if(aux.dfp&&latestJ<B12.B1_SOFT_J&&b1Final>=65) b1Final=addAux(b1reasons,b1Final,5,'B1多方炮（两阳夹一阴/十字星缩量·回测次日偏强）');
+    // 锤子线：文档原意是看涨确认，但两段回测均偏弱；B1 仅在 J<10 时作风险扣分
+    if(aux.hammer&&latestJ<10) b1Final=addAux(b1reasons,b1Final,-5,'锤子线（下降趋势长下影·回测次日偏弱）');
+    // 四分之三阴量线：突破平台次日阴线+50%~100%量，突破失败风险
+    if(aux.yz34) b1Final=addAux(b1reasons,b1Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
+  }
+  if(aux.yz34){
+    b2Final=addAux(b2reasons,b2Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
+    b3Final=addAux(b3reasons,b3Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
+  }
+  if(aux.hammer) b3Final=addAux(b3reasons,b3Final,-5,'锤子线（下降趋势长下影·回测次日偏弱）');
+
   // --- 经验门槛：高分 B1 必须 J<10；J 10~16 观察区封顶 75；J≥16 封顶 35；非 B1 次日+≥3.8% 的 B2 封顶 35 ---
   // CAP=35 低于默认筛选线 60（后续资金筹码最多 +23 也到不了 60）；J_CAP=75 低于高分线 80
   if(!b1Vetoed && latestJ>=B12.B1_MAX_J){
@@ -665,4 +703,4 @@ function shapeSimilarity(a, b) {
   return Math.round(1000 * Math.max(0, Math.min(1, sim))) / 1000;
 }
 
-if (typeof module !== 'undefined') module.exports = { scoreStock, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };
+if (typeof module !== 'undefined') module.exports = { scoreStock, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, detectAuxPatterns, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };
