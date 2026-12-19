@@ -153,11 +153,17 @@ if (REAPPLY) {
 
 // 应用/更新「资金筹码调整」：base = 调整前分数（b 备份），重复运行不会叠加；base 为 0（含一票否决）的策略保持 0
 let adjN = 0; const dist = {};
+// B3 非小阳线封顶 70 分在资金加分后仍须成立（否则资金 +19 可把 70 抬到 89，绕过回测校准）
+const b3NonSmallYang = r => {
+  const rs = d.details && d.details[r.c] && d.details[r.c].B3;
+  return Array.isArray(rs) && rs.some(x => /^非小阳线/.test(String(Array.isArray(x) ? x[0] : (x && x.t) || '')));
+};
 for (const r of d.stocks) {
   const base = r.b || r.s;
   const adj = fundAdjust(r).adj;
   if (adj) { r.b = base; r.fa = adj; r.s = base.map(v => v > 0 ? Math.max(0, Math.min(100, v + adj)) : 0); adjN++; dist[adj] = (dist[adj] || 0) + 1; }
   else if (r.b || r.fa != null) { r.s = base.map(v => Math.max(0, Math.min(100, v))); delete r.b; delete r.fa; }
+  if (r.s[2] > 70 && b3NonSmallYang(r)) r.s[2] = 70;
 }
 d.flowAt = new Date().toISOString();
 fs.writeFileSync(OUT, JSON.stringify(d));
