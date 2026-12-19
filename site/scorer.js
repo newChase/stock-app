@@ -459,6 +459,7 @@ function scoreStock(dk, wk, meta){
   else{b2-=20;b2reasons.push({t:'未出现有效B2阳线',v:-20});}
   if(volRatio>=2){b2+=18;b2reasons.push({t:'倍量柱('+volRatio.toFixed(1)+'x)',v:+18});}
   else if(volRatio>=1.5){b2+=12;b2reasons.push({t:'放量('+volRatio.toFixed(1)+'x)',v:+12});}
+  else if(volRatio>1){b2reasons.push({t:'量能略放量/持平('+volRatio.toFixed(1)+'x，不加不减)',v:0});}
   else{b2-=15;b2reasons.push({t:'未放量('+volRatio.toFixed(1)+'x)',v:-15});}
   if(latestJ<55){b2+=12;b2reasons.push({t:'J值<55('+latestJ.toFixed(1)+')',v:+12});}
   else{b2-=10;b2reasons.push({t:'J值≥55('+latestJ.toFixed(1)+')',v:-10});}
@@ -552,22 +553,17 @@ function scoreStock(dk, wk, meta){
     b1Final=ap(b1Final,b1Vetoed); b2Final=ap(b2Final,false); b3Final=ap(b3Final,false);
   }
 
-  // --- 回测校准（2026-06-18~12-18 主板≥60亿 125 个交易日）：流通市值 & 成交额修正 B1/B3；B3 非小阳线封顶 70 ---
+  // --- 回测复核（两段行情 IS 2026-06-18~12-18 + OOS 2025-12-01~2026-06-17）：只保留 B3 流通市值<100亿 −5；
+  //     成交额≥10亿扣分与流通市值≥1000亿加分在牛市样本外失效/反向，已取消；B3 非小阳线封顶 70 ---
   const fv=meta&&meta.fv!=null&&isFinite(meta.fv)?+meta.fv:null;
-  const amtE=(vols[n-1]*100*closes[n-1])/1e8;   // 今日成交额(亿元)，与选股页 r.a 同口径
-  const adjBk=(reasons,fin,vetoed)=>{
+  const adjBk=(reasons,fin,vetoed,strategy)=>{
     if(vetoed) return fin;
     let dlt=0;
-    if(fv!=null){
-      if(fv>=1000){dlt+=5;reasons.push({t:'流通市值≥1000亿（回测稳健）',v:+5});}
-      else if(fv<100){dlt-=5;reasons.push({t:'流通市值<100亿（回测偏弱）',v:-5});}
-    }
-    if(amtE>=30){dlt-=8;reasons.push({t:'成交额≥30亿（回测偏弱）',v:-8});}
-    else if(amtE>=10){dlt-=4;reasons.push({t:'成交额10~30亿（回测偏弱）',v:-4});}
+    if(strategy==='B3'&&fv!=null&&fv<100){dlt-=5;reasons.push({t:'流通市值<100亿（B3 两段回测均偏弱）',v:-5});}
     return Math.max(0,Math.min(100,fin+dlt));
   };
-  b1Final=adjBk(b1reasons,b1Final,b1Vetoed);
-  b3Final=adjBk(b3reasons,b3Final,false);
+  b1Final=adjBk(b1reasons,b1Final,b1Vetoed,'B1');
+  b3Final=adjBk(b3reasons,b3Final,false,'B3');
   if(!(isYang&&chgPct>=0&&chgPct<3)&&b3Final>70){
     b3reasons.push({t:'非小阳线（B3要求0~3%小阳线，回测大涨/阴线偏弱，封顶70分）',v:70-b3Final});
     b3Final=70;
