@@ -5,6 +5,25 @@ let DATA = null;                 // data.json 全市场评分结果
 let curStrat = -1;               // -1 = 综合最高分，0..5 = 指定策略
 let pickLimit = 50;
 let currentDetail = null;
+let IND_MAP = new Map();         // 代码 -> 所属行业（industry.json）
+let indLoading = null;
+function industryOf(code) { return IND_MAP.get(String(code)) || ''; }
+function loadIndustryMap() {
+  if (indLoading) return indLoading;
+  indLoading = fetch('industry.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if (j && j.map) {
+        IND_MAP = new Map(Object.entries(j.map));
+        if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+        if ($('page-search') && $('page-search').classList.contains('active')) doSearch();
+        if ($('page-watch') && $('page-watch').classList.contains('active')) renderWatch();
+        if ($('page-holdings') && $('page-holdings').classList.contains('active')) renderHoldings();
+      }
+    })
+    .catch(() => {});
+  return indLoading;
+}
 let watchlist = JSON.parse(localStorage.getItem('watchlist2') || '[]');
 
 // ===== 工具 =====
@@ -32,6 +51,7 @@ function navTo(page, el) {
   if (page === 'pick') renderPick();
   if (page === 'search') doSearch();
   if (page === 'review') renderReview();
+  if (page === 'holdings') { renderHoldings(); maybeAutoSyncHoldings(); }
   if (page === 'watch') renderWatch();
 }
 
@@ -66,7 +86,7 @@ function itemHtml(r, sc, label) {
       <div class="score-label">${label}</div>
     </div>
     <div class="ri-info">
-      <div class="ri-name">${esc(r.n)} <span style="color:var(--muted);font-weight:400;font-size:13px">${r.c}</span></div>
+      <div class="ri-name">${esc(r.n)} <span style="color:var(--muted);font-weight:400;font-size:13px">${r.c}</span>${industryOf(r.c) ? `<span class="ind-tag">${esc(industryOf(r.c))}</span>` : ''}</div>
       <div class="ri-meta">¥${r.p.toFixed(2)} &nbsp;
         <span style="color:${r.g >= 0 ? 'var(--red)' : 'var(--green)'}">${r.g >= 0 ? '+' : ''}${r.g.toFixed(2)}%</span>
         &nbsp;· 周线:${WEEK_TXT[r.w] || '-'}
@@ -864,6 +884,7 @@ function openDetail(code) {
     </div>
     <div class="card" style="margin:0 0 12px">
       <h3>基本信息</h3>
+      <div class="detail-row"><span class="detail-key">所属行业</span><span class="detail-val">${esc(industryOf(r.c) || '—')}</span></div>
       <div class="detail-row"><span class="detail-key">周线位置</span><span class="detail-val">${WEEK_TXT[r.w] || '数据不足'}</span></div>
       <div class="detail-row"><span class="detail-key">白线&gt;黄线</span><span class="detail-val">${r.y ? '✅ 是' : '❌ 否'}</span></div>
       <div class="detail-row"><span class="detail-key">KDJ-J值</span><span class="detail-val">${r.j.toFixed(1)}</span></div>
@@ -940,6 +961,346 @@ function renderWatch() {
   }).join('');
 }
 function removeWatch(code) { watchlist = watchlist.filter(w => w.code !== code); localStorage.setItem('watchlist2', JSON.stringify(watchlist)); renderWatch(); }
+
+// ===== 持仓提醒（持仓只保存在本机浏览器；连接本机服务时自动从投资账本同步，不写入 GitHub 静态文件） =====
+const HOLD_KEY = 'holdings_v1';
+let HOLDINGS = [];
+try { HOLDINGS = JSON.parse(localStorage.getItem(HOLD_KEY) || '[]'); if (!Array.isArray(HOLDINGS)) HOLDINGS = []; } catch { HOLDINGS = []; }
+let holdServer = null;
+let holdSyncBusy = false;
+let holdSyncTried = false;
+let holdApiAvailable = null;   // null 未检测 / true / false
+let holdRenderSeq = 0;
+const holdDetectCache = new Map();
+const HOLD_STRATS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破', '其他'];
+// 卖出时间口径：deadlineAfter = 买入日之后第 N 个交易日（买入当天算持有第 1 天，T+1 卖出）
+const HOLD_PLANS = {
+  B1: { label: '2~3个交易日', deadlineAfter: 2, timeText: '第2天观察，第3天尾盘不涨就卖', stopText: '买入K线最低价（若高于成本则−5%）', rr: 3 },
+  B2: { label: '2个交易日', deadlineAfter: 1, timeText: '第2天尾盘不涨就卖；最迟第3天清仓', stopText: '近10日结构低点（N型低点）', rr: 2 },
+  B3: { label: '次日不涨就卖（T+1）', deadlineAfter: 1, timeText: '买入后第1个可卖日（次日）尾盘不涨就卖', stopText: '买入K线最低价（若高于成本则−5%）', rr: 2 },
+  砖型图: { label: '4~6个交易日', deadlineAfter: 5, timeText: '2日不涨就走；脱离成本5%以上止盈，最多6天', stopText: '买入K线最低价', rr: 1.5 },
+  单针下20: { label: '1~3个交易日', deadlineAfter: 2, timeText: '1~3天超短线，不涨就走', stopText: '买入K线最低价', rr: 1.5 },
+  主线突破: { label: '趋势持有（最长120个交易日）', deadlineAfter: null, timeText: '收盘连续3日跌破MA20 → 次日开盘卖；−6%硬止损', stopText: '买入价下方6%', rr: 3 },
+  其他: { label: '2~3个交易日（通用）', deadlineAfter: 2, timeText: '第3天尾盘不涨就卖；严格止损', stopText: '成本价下方5%', rr: 2 },
+};
+function saveHoldings() { try { localStorage.setItem(HOLD_KEY, JSON.stringify(HOLDINGS)); } catch { /* ignore */ } }
+function holdById(id) { return HOLDINGS.find(h => h.id === id); }
+function isEtfHolding(code, name) { return /^(5|1[5-9])/.test(code) || /ETF|LOF|转债|逆回购/i.test(name || ''); }
+function todayBj() { return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); }
+function inferBuyDate(holdDays) {
+  const ds = (DATA && DATA.dates) || [];
+  const last = DATA && DATA.date;
+  const n = Math.max(0, (holdDays || 1) - 1);
+  if (ds.length && last) { const li = ds.indexOf(last); if (li - n >= 0) return ds[li - n]; }
+  let d = new Date((last || todayBj()) + 'T00:00:00Z'); let left = n;
+  while (left > 0) { d = new Date(d.getTime() - 864e5); const wd = d.getUTCDay(); if (wd !== 0 && wd !== 6) left--; }
+  return d.toISOString().slice(0, 10);
+}
+function addTradingDays(dateStr, n) {
+  const ds = (DATA && DATA.dates) || [];
+  const idx = ds.indexOf(dateStr);
+  if (idx >= 0 && idx + n < ds.length) return ds[idx + n];
+  let d = new Date((idx >= 0 ? ds[ds.length - 1] : dateStr) + 'T00:00:00Z');
+  let left = idx >= 0 ? n - (ds.length - 1 - idx) : n;
+  while (left > 0) { d = new Date(d.getTime() + 864e5); const wd = d.getUTCDay(); if (wd !== 0 && wd !== 6) left--; }
+  return d.toISOString().slice(0, 10);
+}
+function holdTradingDays(h) {
+  const ds = (DATA && DATA.dates) || [], last = DATA && DATA.date;
+  if (h.buyDate && last) {
+    const i = ds.indexOf(h.buyDate), j = ds.indexOf(last);
+    if (i >= 0 && j >= i) return j - i + 1;
+  }
+  return h.syncedHoldDays || 1;
+}
+function findBuyIdx(bars, buyDate) {
+  if (!bars || !bars.length) return -1;
+  let idx = -1;
+  for (let i = 0; i < bars.length; i++) { if (bars[i].date <= buyDate) idx = i; else break; }
+  return idx;
+}
+function mergeServerHoldings(j, manual) {
+  holdServer = j;
+  const prevByCode = new Map(HOLDINGS.map(h => [h.code, h]));
+  const keep = HOLDINGS.filter(h => h.source === 'manual');
+  const synced = (j.holdings || []).map(x => {
+    const prev = prevByCode.get(x.code);
+    const etf = isEtfHolding(x.code, x.name);
+    return {
+      id: prev ? prev.id : ('s' + x.code), code: x.code, name: x.name, qty: x.qty, cost: x.cost,
+      buyDate: prev && prev.buyDate ? prev.buyDate : inferBuyDate(x.holdDays),
+      strategy: prev && prev.strategy ? prev.strategy : 'auto',
+      market: etf ? 'etf' : 'stock', source: 'tzzb', syncedHoldDays: x.holdDays, syncedPrice: x.price,
+    };
+  });
+  HOLDINGS = [...keep, ...synced];
+  saveHoldings();
+  if (manual) showToast('已同步投资账本 ' + synced.length + ' 只持仓');
+  renderHoldings();
+}
+function maybeAutoSyncHoldings() {
+  if (holdSyncTried || !DATA) return;
+  holdSyncTried = true;
+  if (scanState.available === false) { holdApiAvailable = false; renderHoldings(); return; }
+  fetch('api/holdings', { headers: { 'X-Requested-With': 'cc-stock' }, cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('noapi'); return r.json(); })
+    .then(j => { if (j && j.ok) { holdApiAvailable = true; mergeServerHoldings(j, false); } else { holdApiAvailable = false; renderHoldings(); } })
+    .catch(() => { holdApiAvailable = false; renderHoldings(); });
+}
+function syncHoldingsClick() {
+  if (holdSyncBusy) return;
+  holdSyncBusy = true; showToast('正在从投资账本同步持仓…');
+  fetch('api/holdings', { headers: { 'X-Requested-With': 'cc-stock' }, cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error(r.status === 404 ? '请先在电脑运行 node scripts/serve.mjs 或 start-public.cmd，再用本机/局域网地址打开' : 'HTTP ' + r.status); return r.json(); })
+    .then(j => { if (!j.ok) throw new Error(j.error || '同步失败'); holdApiAvailable = true; mergeServerHoldings(j, true); })
+    .catch(e => showToast('同步失败：' + e.message))
+    .finally(() => { holdSyncBusy = false; renderHoldings(); });
+}
+async function detectHoldStrategy(h, bars) {
+  const key = h.code + '|' + h.buyDate + '|' + ((DATA && DATA.date) || '');
+  if (holdDetectCache.has(key)) return holdDetectCache.get(key);
+  let res = '其他';
+  try {
+    const idx = findBuyIdx(bars, h.buyDate);
+    if (idx >= 59) {
+      const dk = bars.slice(0, idx + 1);
+      const s = scoreStock(dk, toWeeklyBars(dk), { fv: null });
+      if (s) {
+        if (s.scores['主线突破'] >= 80) res = '主线突破';
+        else {
+          let best = null;
+          for (const k of ['B1', 'B2', 'B3', '砖型图', '单针下20']) if (best == null || s.scores[k] > s.scores[best]) best = k;
+          if (best && s.scores[best] >= 60) res = best;
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  holdDetectCache.set(key, res);
+  return res;
+}
+async function computeHoldingAdvice(h) {
+  const meta = DATA && DATA.stocks.find(r => r.c === h.code);
+  const name = h.name || (meta && meta.n) || h.code;
+  const isEtf = h.market === 'etf' || isEtfHolding(h.code, name);
+  const price = meta && meta.p > 0 ? meta.p : (h.syncedPrice || h.cost || 0);
+  const cost = +h.cost || 0;
+  const holdDays = holdTradingDays(h);
+  const pnlPct = cost > 0 && price > 0 ? (price / cost - 1) * 100 : 0;
+  const pnlAmount = h.qty ? (price - cost) * h.qty : null;
+  let bars = null, barsErr = false;
+  if (!isEtf) { try { bars = await fetchKline(h.code); } catch { barsErr = true; } }
+  const detected = isEtf ? '其他' : await detectHoldStrategy(h, bars || []);
+  const strat = isEtf ? 'ETF' : (h.strategy && h.strategy !== 'auto' && HOLD_PLANS[h.strategy] ? h.strategy : detected);
+  const plan = HOLD_PLANS[strat] || HOLD_PLANS['其他'];
+  const base = { id: h.id, code: h.code, name, industry: isEtf ? 'ETF/现金管理' : industryOf(h.code), price, cost, qty: h.qty, pnlPct, pnlAmount, holdDays, buyDate: h.buyDate, isEtf, strat, detected, plan, barsErr, top: null, alerts: [], stop: null, target: null, deadlineDate: null };
+  if (isEtf) return base;
+
+  const buyIdx = bars ? findBuyIdx(bars, h.buyDate) : -1;
+  const buyBar = buyIdx >= 0 ? bars[buyIdx] : null;
+  let stop = null, target = null;
+  if (strat === '主线突破') { stop = cost * 0.94; target = cost + 3 * (cost - stop); }
+  else if (strat === 'B2') {
+    const lows = buyIdx >= 0 ? bars.slice(Math.max(0, buyIdx - 9), buyIdx + 1).map(b => b.low) : [];
+    let s = lows.length ? Math.min(...lows) : null; if (s == null || !(s < cost)) s = cost * 0.95;
+    stop = s; target = cost + 2 * (cost - stop);
+  } else {
+    const low = buyBar && buyBar.low < cost ? buyBar.low : null;
+    if (strat === 'B3') { stop = low != null ? low : cost * 0.95; target = cost + 2 * (cost - stop); }
+    else if (strat === 'B1') { stop = low != null ? low : cost * 0.95; target = cost + 3 * (cost - stop); }
+    else if (strat === '砖型图') { stop = low != null ? low : cost * 0.97; target = Math.max(cost * 1.05, cost + 1.5 * (cost - stop)); }
+    else if (strat === '单针下20') { stop = low != null ? low : cost * 0.97; target = cost + 1.5 * (cost - stop); }
+    else { stop = cost * 0.95; target = cost + 2 * (cost - stop); }
+  }
+  base.stop = stop; base.target = target;
+  const stopPct = cost > 0 ? (stop / cost - 1) * 100 : 0, targetPct = cost > 0 ? (target / cost - 1) * 100 : 0;
+  base.stopPct = stopPct; base.targetPct = targetPct;
+
+  const alerts = [];
+  const notUp = price <= cost;
+  // 1) 止损 / 止盈
+  if (price <= stop * 1.001) alerts.push({ level: 'red', text: `⛔ 已跌破止损价 ¥${stop.toFixed(2)}（${pnlPct.toFixed(1)}%），按纪律应止损离场` });
+  else if (price <= stop * 1.02) alerts.push({ level: 'yellow', text: `⚠ 接近止损价 ¥${stop.toFixed(2)}（距止损仅 ${(price / stop * 100 - 100).toFixed(1)}%）` });
+  if (price >= target * 0.999) alerts.push({ level: 'green', text: `🎯 已达目标价 ¥${target.toFixed(2)}（+${targetPct.toFixed(1)}%），可分批止盈/按移动止盈持有` });
+  else if (price >= target * 0.98) alerts.push({ level: 'yellow', text: `接近目标价 ¥${target.toFixed(2)}（还差 ${(target / price * 100 - 100).toFixed(1)}%）` });
+  // 2) 卖出时间（不涨就卖）
+  const deadlineDate = plan.deadlineAfter != null ? addTradingDays(h.buyDate, plan.deadlineAfter) : null;
+  base.deadlineDate = deadlineDate;
+  const afterBuy = Math.max(0, holdDays - 1);
+  if (plan.deadlineAfter != null) {
+    if (afterBuy >= plan.deadlineAfter) {
+      if (notUp) alerts.push({ level: 'red', text: `⏰ 已到卖出时限（${deadlineDate}，买入后第${plan.deadlineAfter}个交易日），现价未高于成本 ¥${cost.toFixed(2)} → 建议尾盘卖出` });
+      else alerts.push({ level: 'green', text: `✅ 已到计划期限（${deadlineDate}）但仍有盈利 +${pnlPct.toFixed(1)}%，可按止损/目标继续管理` });
+    } else if (strat === 'B1' && afterBuy >= 1 && notUp) {
+      alerts.push({ level: 'yellow', text: `⏳ 已持 ${holdDays} 天仍未涨，${deadlineDate} 尾盘（第${plan.deadlineAfter + 1}个交易日）不涨就卖` });
+    } else if (strat === '砖型图' && afterBuy >= 2 && notUp) {
+      alerts.push({ level: 'yellow', text: `⏳ 已持 ${holdDays} 天仍未涨（规则：2日不涨就走），${deadlineDate} 前不涨建议卖出` });
+    } else if (notUp) {
+      alerts.push({ level: 'blue', text: `⏳ 已持 ${holdDays} 天，未涨；最迟 ${deadlineDate} 尾盘不涨就卖` });
+    }
+  }
+  // 3) 主线突破趋势退出
+  if (strat === '主线突破' && bars && bars.length >= 22) {
+    const cls = bars.map(b => b.close), m20 = sma(cls, 20), li = cls.length - 1;
+    if (li >= 2 && m20[li] != null && m20[li - 1] != null && m20[li - 2] != null && cls[li] < m20[li] && cls[li - 1] < m20[li - 1] && cls[li - 2] < m20[li - 2]) {
+      alerts.push({ level: 'red', text: `⏰ 收盘连续3日跌破MA20（${m20[li].toFixed(2)}）→ 次日开盘卖出` });
+    }
+    if (afterBuy >= 120) alerts.push({ level: 'red', text: '⏰ 已超过120个交易日最长持有期，按规则离场' });
+  }
+  base.alerts = alerts;
+  base.top = alerts.find(a => a.level === 'red') || alerts.find(a => a.level === 'yellow') || alerts.find(a => a.level === 'green') || alerts.find(a => a.level === 'blue') || null;
+  return base;
+}
+function holdAddFormHtml() {
+  const today = (DATA && DATA.date) || todayBj();
+  const opts = '<option value="auto">自动识别策略</option>' + HOLD_STRATS.map(k => `<option value="${k}">${k}</option>`).join('');
+  return `<details class="card h-form" style="margin:0 12px 10px">
+    <summary style="font-size:13px;color:var(--blue);cursor:pointer">➕ 添加持仓 / 批量导入</summary>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+      <input id="h-code" placeholder="代码 如 600120" inputmode="numeric" maxlength="6" style="width:118px">
+      <input id="h-cost" placeholder="成本价" inputmode="decimal" style="width:78px">
+      <input id="h-qty" placeholder="数量(可选)" inputmode="numeric" style="width:92px">
+      <input id="h-date" type="date" value="${today}" style="width:138px">
+      <select id="h-strat" style="width:118px">${opts}</select>
+    </div>
+    <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="addHolding()">添加持仓</button>
+    <div class="plan-note">持仓数据只保存在你本机浏览器（localStorage），不会上传到 GitHub Pages。策略选“自动识别”时按买入日 K 线重算当时哪个策略分最高（≥60 分认定，主线突破需≥80）；识别不出按“其他”通用 2~3 天规则。</div>
+    <div style="margin-top:8px"><textarea id="h-batch" rows="3" style="width:100%" placeholder="批量导入，每行：代码,成本,数量,买入日期[,策略]
+例如：600120,4.40,2200,2026-12-18"></textarea>
+    <button class="btn btn-ghost btn-sm" style="margin-top:6px" onclick="importHoldings()">批量导入</button></div>
+  </details>`;
+}
+function holdCardHtml(a, h) {
+  const pnlCol = a.pnlPct >= 0 ? 'var(--red)' : 'var(--green)';
+  const pnlTxt = `${a.pnlPct >= 0 ? '+' : ''}${a.pnlPct.toFixed(2)}%`;
+  const ind = a.industry ? `<span class="ind-tag">${esc(a.industry)}</span>` : '';
+  const pnlAmtTxt = a.pnlAmount != null ? ` · 浮盈 ¥${a.pnlAmount.toFixed(0)}` : '';
+  if (a.isEtf) {
+    return `<div class="card" style="margin:0 12px 10px">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <b>${esc(a.name)}</b> <span style="color:var(--muted);font-size:12px">${a.code}</span>${ind}
+        <span class="tag" style="margin-left:auto;color:${pnlCol};border-color:${pnlCol}">${pnlTxt}</span>
+      </div>
+      <div class="ri-meta">${a.price ? '现价 ¥' + a.price.toFixed(3) : ''} · 成本 ¥${a.cost.toFixed(3)} · 持有 ${a.holdDays} 天${a.qty ? ' · ' + a.qty + ' 份' : ''}${pnlAmtTxt}</div>
+      <div class="plan-note">ETF/现金管理类持仓不套用个股时间止损提醒；个股式提醒只对股票生效。</div>
+      <div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span style="flex:1"></span><button class="btn btn-ghost btn-sm" style="color:var(--red);border-color:var(--red)" onclick="delHolding('${esc(a.id)}')">删除</button></div>
+    </div>`;
+  }
+  const tagCls = !a.top ? 'g' : a.top.level === 'red' ? 'r' : a.top.level === 'yellow' ? 'y' : a.top.level === 'green' ? 'g' : 'b';
+  const tagTxt = !a.top ? '持有观察' : a.top.level === 'red' ? '⛔ 需处理' : a.top.level === 'yellow' ? '⚠ 重点观察' : a.top.level === 'green' ? '🎯 止盈/到期' : '⏳ 持有中';
+  const border = a.top ? (a.top.level === 'red' ? 'rgba(239,68,68,.55)' : a.top.level === 'yellow' ? 'rgba(245,158,11,.5)' : a.top.level === 'green' ? 'rgba(34,197,94,.5)' : 'rgba(79,156,249,.45)') : 'var(--border)';
+  const alertsHtml = a.alerts.map(x => `<div class="h-alert ${x.level}">${esc(x.text)}</div>`).join('');
+  const cur = h && h.strategy ? h.strategy : 'auto';
+  const opts = `<option value="auto"${cur === 'auto' ? ' selected' : ''}>自动识别（${esc(a.detected === '其他' ? '未匹配→其他' : a.detected)}）</option>` +
+    HOLD_STRATS.map(k => `<option value="${k}"${cur === k ? ' selected' : ''}>${k}</option>`).join('');
+  const planWhere = a.deadlineDate ? ` · 最迟 ${a.deadlineDate} 尾盘` : '';
+  return `<div class="card" style="margin:0 12px 10px;border-color:${border}">
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      <b>${esc(a.name)}</b> <span style="color:var(--muted);font-size:12px">${a.code}</span>${ind}
+      <span class="tag ${tagCls}" style="margin-left:auto">${tagTxt}</span>
+    </div>
+    <div class="ri-meta">${a.price ? '现价 ¥' + a.price.toFixed(2) : ''} · 成本 ¥${a.cost.toFixed(3)} · 买入 ${esc(a.buyDate)} · 已持 ${a.holdDays} 个交易日（含买入日）${a.qty ? ' · ' + a.qty + ' 股' : ''}${pnlAmtTxt}
+      <span style="float:right;font-weight:700;color:${pnlCol}">${pnlTxt}</span></div>
+    <div class="detail-row" style="margin-top:8px"><span class="detail-key">策略</span><span class="detail-val">${esc(a.strat)}${h && h.strategy === 'auto' ? ' <span style="font-size:10px;color:var(--muted)">自动识别</span>' : ' <span style="font-size:10px;color:var(--muted)">手动指定</span>'}</span></div>
+    <div class="detail-row"><span class="detail-key">止损价（${esc(a.plan.stopText)}）</span><span class="detail-val plan-bad">¥${a.stop.toFixed(2)}（${a.stopPct.toFixed(1)}%）</span></div>
+    <div class="detail-row"><span class="detail-key">目标价（${a.plan.rr}R 参考）</span><span class="detail-val plan-ok">¥${a.target.toFixed(2)}（+${a.targetPct.toFixed(1)}%）</span></div>
+    <div class="detail-row"><span class="detail-key">卖出时间</span><span class="detail-val" style="font-weight:500;font-size:12px">${esc(a.plan.label)}${planWhere}</span></div>
+    <div class="detail-row"><span class="detail-key">退出规则</span><span class="detail-val" style="font-weight:400;font-size:12px">${esc(a.plan.timeText)}</span></div>
+    ${a.barsErr ? `<div class="h-alert yellow">K线加载失败，止损按通用规则估算；策略请手动指定</div>` : ''}
+    ${alertsHtml}
+    <div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap">
+      <span style="font-size:11px;color:var(--muted)">策略</span>
+      <select onchange="setHoldingStrategy('${esc(a.id)}',this.value)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:4px 6px;font-size:12px">${opts}</select>
+      <span style="flex:1"></span>
+      <button class="btn btn-ghost btn-sm" style="color:var(--red);border-color:var(--red)" onclick="delHolding('${esc(a.id)}')">删除</button>
+    </div>
+  </div>`;
+}
+async function renderHoldings() {
+  const el = $('holdings-content'); if (!el) return;
+  const seq = ++holdRenderSeq;
+  const badge = $('hold-sync');
+  if (badge) badge.textContent = holdServer && holdServer.syncTime ? '账本同步 ' + String(holdServer.syncTime).slice(5, 16) : (holdApiAvailable === false ? '本机浏览器' : '本机');
+  if (!DATA) { el.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">正在加载数据…</div></div>`; return; }
+  const toolbar = `<div class="card" style="margin:12px 12px 10px">
+    <h3>💼 持仓卖出提醒 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">数据日期 ${esc(DATA.date || '')}</span></h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn btn-primary btn-sm" onclick="syncHoldingsClick()">🔄 从投资账本同步</button>
+      <button class="btn btn-ghost btn-sm" onclick="renderHoldings()">刷新提醒</button>
+    </div>
+    <div class="plan-note" style="margin-top:8px">${holdApiAvailable === false
+      ? '当前是静态网页：无法直连投资账本。持仓只保存在本机浏览器，可手动添加/批量导入；在电脑上运行 node scripts/serve.mjs 或 start-public.cmd 打开时，可一键从投资账本同步。'
+      : '连接本机服务时会自动从投资账本读取持仓（需在 Claude 中已连接 TZZB）；持仓只显示在本机浏览器，不写入 GitHub。'}</div>
+  </div>`;
+  if (!HOLDINGS.length) {
+    el.innerHTML = toolbar + holdAddFormHtml() + `<div class="empty">还没有持仓<br>点击「从投资账本同步」或展开上方添加/批量导入</div>`;
+    return;
+  }
+  const advs = await Promise.all(HOLDINGS.map(h => computeHoldingAdvice(h)));
+  if (seq !== holdRenderSeq) return;
+  const rank = a => !a.top ? 0 : a.top.level === 'red' ? 4 : a.top.level === 'yellow' ? 3 : a.top.level === 'green' ? 2 : 1;
+  advs.sort((a, b) => (a.isEtf ? 1 : 0) - (b.isEtf ? 1 : 0) || rank(b) - rank(a));
+  const stocks = advs.filter(a => !a.isEtf);
+  const redN = stocks.filter(a => a.alerts.some(x => x.level === 'red')).length;
+  const warnN = stocks.filter(a => !a.alerts.some(x => x.level === 'red') && a.alerts.some(x => x.level === 'yellow' || x.level === 'blue')).length;
+  const greenN = stocks.filter(a => !a.alerts.some(x => ['red', 'yellow', 'blue'].includes(x.level)) && a.alerts.some(x => x.level === 'green')).length;
+  const stockMv = stocks.reduce((s, a) => s + (a.qty && a.price ? a.qty * a.price : 0), 0);
+  const stockPnl = stocks.reduce((s, a) => s + (a.pnlAmount != null ? a.pnlAmount : 0), 0);
+  const summary = `<div class="card" style="margin:0 12px 10px;padding:12px 14px">
+    <div class="rv-stat" style="margin:0">
+      <span style="color:${stocks.length ? (redN ? 'var(--red)' : 'var(--muted)') : 'var(--muted)'};border-color:${redN ? 'var(--red)' : 'var(--border)'}">需处理 ${redN}</span>
+      <span style="color:var(--yellow)">观察/到期 ${warnN}</span>
+      <span style="color:var(--green)">止盈/到期盈利 ${greenN}</span>
+      <span>股票市值 ${stockMv ? '¥' + stockMv.toLocaleString(undefined, { maximumFractionDigits: 0 }) : '—'}</span>
+      <span style="color:${stockPnl >= 0 ? 'var(--red)' : 'var(--green)'}">股票浮盈 ${stockPnl >= 0 ? '+' : ''}¥${stockPnl.toFixed(0)}</span>
+    </div>
+    ${holdServer ? `<div class="plan-note" style="margin-top:6px">${holdServer.accountName || '股票账户'} · 账本同步时间 ${esc(holdServer.syncTime || '—')} · 总资产 ¥${(+holdServer.totalAsset || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>` : ''}
+  </div>`;
+  el.innerHTML = toolbar + summary + holdAddFormHtml() + advs.map(a => holdCardHtml(a, holdById(a.id))).join('');
+}
+function setHoldingStrategy(id, val) {
+  const h = holdById(id); if (!h) return;
+  h.strategy = val || 'auto'; saveHoldings();
+  showToast(val === 'auto' ? '已改为自动识别策略' : '已改为 ' + val);
+  renderHoldings();
+}
+function delHolding(id) {
+  HOLDINGS = HOLDINGS.filter(h => h.id !== id); saveHoldings(); showToast('已删除持仓'); renderHoldings();
+}
+function addHolding() {
+  const code = ($('h-code').value || '').trim();
+  if (!/^\d{6}$/.test(code)) { showToast('请输入 6 位股票代码'); return; }
+  const cost = parseFloat($('h-cost').value);
+  if (!(cost > 0)) { showToast('请输入正确的成本价'); return; }
+  const qty = parseFloat($('h-qty').value) || null;
+  const buyDate = ($('h-date').value || '').trim() || (DATA && DATA.date) || todayBj();
+  const strat = $('h-strat').value || 'auto';
+  if (HOLDINGS.some(h => h.code === code)) { showToast('该股票已在持仓中，可在卡片里改策略或先删除'); return; }
+  const meta = DATA && DATA.stocks.find(r => r.c === code);
+  const srv = holdServer && (holdServer.holdings || []).find(x => x.code === code);
+  const name = (meta && meta.n) || (srv && srv.name) || code;
+  HOLDINGS.push({ id: 'm' + Date.now().toString(36) + code.slice(-2), code, name, qty, cost, buyDate, strategy: strat, market: isEtfHolding(code, name) ? 'etf' : 'stock', source: 'manual' });
+  saveHoldings(); showToast('已添加持仓：' + name); renderHoldings();
+}
+function importHoldings() {
+  const txt = ($('h-batch').value || '').trim(); if (!txt) { showToast('请粘贴要导入的行'); return; }
+  let ok = 0, bad = 0;
+  for (const raw of txt.split(/\r?\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    const p = line.split(/[,，\t]+/).map(x => x.trim());
+    const code = p[0]; const cost = parseFloat(p[1]); const qty = parseFloat(p[2]) || null; const buyDate = p[3] || (DATA && DATA.date); let strat = p[4] || 'auto';
+    if (!HOLD_STRATS.includes(strat)) strat = 'auto';
+    if (!/^\d{6}$/.test(code) || !(cost > 0)) { bad++; continue; }
+    HOLDINGS = HOLDINGS.filter(h => h.code !== code);
+    const meta = DATA && DATA.stocks.find(r => r.c === code);
+    const srv = holdServer && (holdServer.holdings || []).find(x => x.code === code);
+    const name = (meta && meta.n) || (srv && srv.name) || code;
+    HOLDINGS.push({ id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), code, name, qty, cost, buyDate, strategy: strat, market: isEtfHolding(code, name) ? 'etf' : 'stock', source: 'manual' });
+    ok++;
+  }
+  saveHoldings();
+  showToast('已导入 ' + ok + ' 条' + (bad ? '，' + bad + ' 行格式有误' : ''));
+  renderHoldings();
+}
 
 // ===== 复盘验证（收盘后自动验证上一交易日各策略评分 > 80 的股票，数据来自 site/review.json） =====
 let REVIEW = null;
@@ -1147,10 +1508,12 @@ async function loadData() {
     // 兼容旧数据（旧 data.json 只有 5 个策略，等待下一轮扫描补齐第 6 个）
     if (Array.isArray(DATA.stocks)) DATA.stocks.forEach(r => { r.s = Array.isArray(r.s) ? r.s.slice() : []; while (r.s.length < KEYS.length) r.s.push(0); });
     $('date-badge').textContent = genBadgeText();
+    loadIndustryMap();
     loadReview();
     renderPick();
     if ($('page-search').classList.contains('active')) doSearch();
     if ($('page-watch').classList.contains('active')) renderWatch();
+    if ($('page-holdings').classList.contains('active')) renderHoldings();
   } catch (e) {
     $('pick-list').innerHTML = `<div class="empty">加载评分数据失败（${esc(e.message)}）<br>请确认 data.json 已随页面一起发布</div>`;
     $('stat').textContent = '';
