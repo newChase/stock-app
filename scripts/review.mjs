@@ -44,6 +44,9 @@ function featOf(r) {
   if (r.dh) o.dh = 1;
   if (r.dm) o.dm = r.dm;
   if (r.fa) o.fa = r.fa;
+  if (r.fa2 != null) o.fa2 = r.fa2;
+  if (r.av) o.av = r.av;
+  if (r.av2 != null) o.av2 = r.av2;
   if (r.mf != null) o.mf = r2(r.mf);
   if (r.mf5 != null) o.mf5 = r2(r.mf5);
   if (r.jf != null) o.jf = r2(r.jf);

@@ -178,6 +178,7 @@ for (const r of results) {
   row.a = r1(kb.vol * 100 * kb.close / 1e8);
   row.l = r.totalBars;
   if (kb.close >= kb.high && chgT >= limPct - 0.3) row.zt = 1;
+  if ((s.details.B3.reasons || []).some(x => /^非小阳线/.test(x.t))) row.b3c = 1;   // B3 非小阳线封顶标记（资金/活跃市值加分后仍须 ≤70）
   // 换手率警戒线：今日换手取行情字段38(%)，近10日按成交量比例折算（流通股本不变假设），流通市值取字段44(亿)
   if (isFinite(r.turn) && r.turn >= 0 && r.fmv > 0 && kb.vol > 0) {
     const turns = r.dk.slice(-TURN.RECENT).map(d => r.turn * d.vol / kb.vol);

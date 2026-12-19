@@ -708,6 +708,27 @@ function openDetail(code) {
   const det = (DATA.details && DATA.details[code]) || {};
   const trisk = (typeof turnoverRisk === 'function') ? turnoverRisk(r) : { pen: 0, tags: [], notes: [] };
   const fu = (typeof fundAdjust === 'function') ? fundAdjust(r) : { adj: 0, items: [], tags: [] };
+  const fuB2 = (typeof fundAdjust === 'function') ? fundAdjust(r, 'B2') : fu;
+  const adjItem = (t, v) => `<div class="reason-item ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'neu'}">${v > 0 ? '▲' : v < 0 ? '▼' : '—'} ${esc(t)}<span style="float:right;font-weight:700;color:${v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--muted)'}">${v > 0 ? '+' : ''}${v}</span></div>`;
+  const avTxt = v => v === 5 ? '活跃市值·当日≥+4% 多头确认日' : v === 3 ? '活跃市值·站上20日均线≥+2%（多头趋势）' : '活跃市值调整';
+  const avGen = r.av || 0, avB2 = r.av2 != null ? r.av2 : avGen;
+  const fundAdjHtml = (() => {
+    const parts = [];
+    if (fu.items.length) parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">资金筹码调整（B1/B3/砖型图/单针下20 合计 ${fu.adj > 0 ? '+' : ''}${fu.adj}）</div>` + fu.items.map(x => adjItem(x.t, x.v)).join(''));
+    if (r.fa2 != null) parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">B2 单独：资金筹码调整 合计 ${fuB2.adj > 0 ? '+' : ''}${fuB2.adj}（B2 只保留筹码项）</div>` + (fuB2.items.length ? fuB2.items.map(x => adjItem(x.t, x.v)).join('') : `<div class="plan-note">无加减分</div>`));
+    if (avGen || avB2) {
+      parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">活跃市值调整（市场环境）</div>`);
+      if (avGen) parts.push(adjItem(avTxt(avGen), avGen));
+      if (avB2 !== avGen) parts.push(adjItem('B2：' + (avB2 ? avTxt(avB2) : '多头趋势分不适用 B2'), avB2));
+    }
+    return parts.length ? parts.join('') : `<div class="plan-note" style="margin-top:6px">资金流、筹码与活跃市值未触发加减分</div>`;
+  })();
+  const adjNote = (() => {
+    const b2fa = r.fa2 != null ? r.fa2 : (r.fa || 0), genfa = r.fa || 0; const bits = [];
+    if (genfa || b2fa) bits.push(`资金筹码调整 ${genfa >= 0 ? '+' : ''}${genfa}${b2fa !== genfa ? '（B2 ' + (b2fa >= 0 ? '+' : '') + b2fa + '）' : ''}`);
+    if (avGen || avB2) bits.push(`活跃市值调整 ${avGen >= 0 ? '+' : ''}${avGen}${avB2 !== avGen ? '（B2 ' + (avB2 >= 0 ? '+' : '') + avB2 + '）' : ''}`);
+    return bits.length ? '；' + bits.join('；') : '';
+  })();
   const DIST_NAMES = { 1: '方式一：加速后放天量阴线', 2: '方式二：次高点巨量阴线', 3: '方式三：连续阶梯放量下跌', 4: '方式四：双头双放量阴线', 5: '方式五：顶部绿长红短', 6: '方式六：高位放量阴线' };
   const dd = Array.isArray(r.dd) ? r.dd : [];
   const lsn = LESSONS.filter(l => l.code === r.c);
@@ -786,14 +807,14 @@ function openDetail(code) {
       <div class="detail-row"><span class="detail-key">5日 / 10日 / 20日主力净流入</span><span class="detail-val" style="font-size:12px">${r.mf5 != null ? fmtYi(r.mf5) : '-'} / ${r.mf10 != null ? fmtYi(r.mf10) : '-'} / ${r.mf20 != null ? fmtYi(r.mf20) : '-'}</span></div>` : `<div style="font-size:12px;color:var(--muted)">暂无资金流数据（运行 node scripts/flow.mjs 可补齐）</div>`}
       ${r.pr != null ? `<div class="detail-row"><span class="detail-key">获利盘比例</span><span class="detail-val">${r.pr.toFixed(2)}%${r.ac != null ? `　<span style="font-size:11px;color:var(--muted)">平均成本 ¥${r.ac.toFixed(2)}（现价${r.p >= r.ac ? '高于' : '低于'}成本 ${Math.abs((r.p - r.ac) / r.ac * 100).toFixed(1)}%）</span>` : ''}</span></div>
       <div class="detail-row"><span class="detail-key">筹码集中度 90% / 70%</span><span class="detail-val">${r.c90 != null ? r.c90.toFixed(2) : '-'} / ${r.c70 != null ? r.c70.toFixed(2) : '-'}</span></div>` : `<div style="font-size:12px;color:var(--muted)">暂无筹码数据</div>`}
-      ${fu.items.length ? `<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">资金筹码调整（合计 ${fu.adj > 0 ? '+' : ''}${fu.adj}，已计入各策略分数）</div>` + fu.items.map(({ t, v }) => `<div class="reason-item ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'neu'}">${v > 0 ? '▲' : v < 0 ? '▼' : '—'} ${esc(t)}<span style="float:right;font-weight:700;color:${v > 0 ? 'var(--green)' : v < 0 ? 'var(--red)' : 'var(--muted)'}">${v > 0 ? '+' : ''}${v}</span></div>`).join('') : `<div class="plan-note" style="margin-top:6px">资金流与筹码未触发加减分</div>`}
+      ${fundAdjHtml}
     </div>
     ${distCard}
     ${lessonCard}
     <div id="plan-card"></div>
     <div id="mem-card"></div>
     <div class="card" style="margin:0 0 12px">
-      <h3>各策略评分 <span style="font-size:11px;font-weight:400;color:var(--muted)">（B1/B2/B3 含 MACD 调整${trisk.pen < 0 ? '；全部含换手率风险扣分 ' + trisk.pen : ''}${(r.dh || r.dm) ? '；主力出货' + (r.dh ? '一票否决 0 分' : ' −' + r.dm * DIST.MEDIUM_PEN) : ''}${fu.adj ? '；全部含资金筹码调整 ' + (fu.adj > 0 ? '+' : '') + fu.adj : ''}）</span></h3>
+      <h3>各策略评分 <span style="font-size:11px;font-weight:400;color:var(--muted)">（B1/B2/B3 含 MACD 调整${trisk.pen < 0 ? '；全部含换手率风险扣分 ' + trisk.pen : ''}${(r.dh || r.dm) ? '；主力出货' + (r.dh ? '一票否决 0 分' : ' −' + r.dm * DIST.MEDIUM_PEN) : ''}${adjNote}）</span></h3>
       ${KEYS.map((k, i) => `<div class="detail-row"><span class="detail-key">${k}</span>
           <span class="detail-val" style="color:${scoreColor(r.s[i])}">${r.s[i]}分 ${r.s[i] >= 70 ? '⭐' : r.s[i] >= 50 ? '👀' : '⚠️'}</span>
         </div>`).join('')}
@@ -863,6 +884,7 @@ const RV_DIMS = [
   { n: '换手风险', f: f => f.tx == null ? null : (f.tx >= 100 ? '>100%（不做）' : f.tn >= 3 ? '近10日≥3天20%+' : (f.t >= 20 || f.tn >= 1) ? '单日20%+ 警惕' : '正常') },
   { n: '主力出货信号', f: f => f.dh ? 'HIGH 一票否决' : f.dm ? 'MEDIUM −30' : '未命中' },
   { n: '资金加减分', f: f => f.fa == null ? '无调整' : (f.fa > 0 ? '净流入加分' : f.fa < 0 ? '净流出减分' : '无调整') },
+  { n: '活跃市值调整', f: f => { const v = f.av2 != null ? f.av2 : f.av; return v == null || !v ? '无调整' : (v > 0 ? '多头加分 +' + v : '无调整'); } },
   { n: '今日主力净流入', f: f => f.mf == null ? null : (f.mf > 0 ? '净流入' : f.mf < 0 ? '净流出' : '0') },
   { n: '获利盘比例', f: f => f.pr == null ? null : (f.pr < 20 ? '<20%（套牢重）' : f.pr <= 70 ? '20~70%' : '>70%（获利多）') },
   { n: '90%筹码集中度', f: f => f.c90 == null ? null : (f.c90 < 20 ? '<20（集中）' : '≥20（分散）') },
@@ -936,7 +958,7 @@ function amvCardHtml() {
       <div class="tag-row" style="margin:4px 0 0"><span class="tag" style="border-color:${rg.c};color:${rg.c}">区间：${esc(rg.t)}</span><span class="tag" style="border-color:${sg.c};color:${sg.c}">当日：${esc(sg.t)}</span></div>
     </div>
     <div class="amv-hist">${hist}</div>
-    <div class="plan-note">纪律：活跃市值 ≥+4% = 多头确认（可进攻/追ETF）；0~+4% 震荡正常做；≈−2% 预警提利润；≤−2.3% = 空头区间（空仓/清仓，仅银行/低波红利防御）。近半年回测：空头区间里 B1 高分次日平均 −0.72%、走坏率 12%；≥+4% 多头确认日 B1 次日平均 +1.59%、胜率 80%（样本较少）。</div>
+    <div class="plan-note">纪律与评分用法：活跃市值 ≥+4% = 多头确认日（全部策略评分 +5）；0~+4% 震荡正常做；≈−2% 预警提利润；≤−2.3% = 空头区间（空仓/清仓，仅银行/低波红利防御）。评分只加两项经两段行情（2025-12~2026-06 与 2026-06~12）都验证为正的信号：当日 ≥+4% 全部策略 +5；B1/B3 站上20日均线 ≥+2% +3。空头趋势（5日 ≤−5% / 10日 ≤−8%）在熊市有效但牛市走平，只提示不减分。</div>
     <div class="plan-note">来源说明：指南针官方未提供数据接口；这里按公开复刻公式（逐股活筹池，13日衰减）用本 app 全市场行情自算，并对照官方 64 日读数校准：日涨跌方向 64/64、+4%/−2.3% 阈值判定 64/64 一致，日涨跌幅平均误差 0.05 个百分点。数值仅作复盘参考。</div>
   </div>`;
 }

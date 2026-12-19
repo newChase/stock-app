@@ -3,12 +3,16 @@
 //   q[i,t] = 当日换手率；f[i,t] = q + (12/13)·(1−q)·f[i,t−1]；V[i,t] = close·float_shares·f；0AMV = ΣV。
 // 历史换手按当日成交量相对最新成交量折算（流通股本不变假设，与换手率警戒线口径一致）。
 // 输出 site/amv.json：{date, level, chg, signal, regime, history:[{d,l,c,s,reg}]}（近 180 个交易日）。
+// 同时把「活跃市值调整」（scorer.js → amvAdjust）应用到 site/data.json 各策略分数（基于 flow.mjs 的 r.b 基础分重算，重复运行不叠加）。
 // 用法: node scripts/amv.mjs [--data site/data.json --kline site/kline --out site/amv.json]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const { amvAdjust } = require(path.join(ROOT, 'site', 'scorer.js'));
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : def; };
 const DATA_FILE = path.resolve(arg('--data', path.join(ROOT, 'site', 'data.json')));
 const KLINE_DIR = path.resolve(arg('--kline', path.join(ROOT, 'site', 'kline')));
@@ -139,3 +143,35 @@ const result = {
 };
 fs.writeFileSync(OUT_FILE, JSON.stringify(result));
 console.log(`amv: ${last.d} 点位 ${last.l} 日涨跌 ${last.c > 0 ? '+' : ''}${last.c}% 信号 ${last.s} 区间 ${last.reg} 历史 ${hist.length} 天`);
+
+// ---------- 应用/更新「活跃市值调整」到评分（不改动 r.b / r.fa / r.fa2，只用它们重算最终 r.s）----------
+const hist20 = hist.slice(-20);
+const ma20 = hist20.length ? hist20.reduce((s, x) => s + x.l, 0) / hist20.length : null;
+const maDev = ma20 ? (last.l / ma20 - 1) * 100 : null;
+const keys5 = Array.isArray(d.keys) && d.keys.length === 5 ? d.keys : ['B1', 'B2', 'B3', '砖型图', '单针下20'];
+const b3Cap = r => {
+  if (r.b3c === 1) return true;
+  const rs = d.details && d.details[r.c] && d.details[r.c].B3;
+  return Array.isArray(rs) && rs.some(x => /^非小阳线/.test(String(Array.isArray(x) ? x[0] : (x && x.t) || '')));
+};
+let avN = 0; const avDist = {};
+for (const r of d.stocks) {
+  const genFa = r.fa || 0, b2Fa = r.fa2 != null ? r.fa2 : genFa;
+  const prevGen = r.av || 0, prevB2 = r.av2 != null ? r.av2 : prevGen;
+  const base = r.b ? r.b : r.s.map((v, i) => Math.max(0, v - (keys5[i] === 'B2' ? prevB2 : prevGen)));
+  const avGen = amvAdjust(last.c, maDev, 'B1').adj;
+  const avB2 = amvAdjust(last.c, maDev, 'B2').adj;
+  r.av = avGen;
+  if (avB2 !== avGen) r.av2 = avB2; else delete r.av2;
+  r.s = base.map((v, i) => {
+    if (!(v > 0)) return 0;
+    const fa = keys5[i] === 'B2' ? b2Fa : genFa;
+    const av = keys5[i] === 'B2' ? avB2 : avGen;
+    return Math.max(0, Math.min(100, v + fa + av));
+  });
+  if (r.s[2] > 70 && b3Cap(r)) r.s[2] = 70;
+  if (avGen) { avN++; avDist[avGen] = (avDist[avGen] || 0) + 1; }
+}
+d.amvAt = new Date().toISOString();
+fs.writeFileSync(DATA_FILE, JSON.stringify(d));
+console.log(`amv 调整: 活跃市值相对20日均线 ${maDev == null ? '-' : (maDev > 0 ? '+' : '') + maDev.toFixed(2) + '%'} → 调整 ${amvAdjust(last.c, maDev, 'B1').adj > 0 ? '+' : ''}${amvAdjust(last.c, maDev, 'B1').adj} 分（${avN} 只）`);

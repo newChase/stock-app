@@ -152,18 +152,28 @@ if (REAPPLY) {
 }
 
 // 应用/更新「资金筹码调整」：base = 调整前分数（b 备份），重复运行不会叠加；base 为 0（含一票否决）的策略保持 0
+// B2 使用独立的资金筹码调整（只保留筹码项，资金流对 B2 两段行情方向相反），其余策略共用一个调整值；r.fa 存通用值，r.fa2 存 B2 值（不同时）
+// 活跃市值调整 r.av / r.av2 由 scripts/amv.mjs 在其后按同一 base 重算（r.b 始终保留），重复运行不叠加
+const KEYS = Array.isArray(d.keys) && d.keys.length === 5 ? d.keys : ['B1', 'B2', 'B3', '砖型图', '单针下20'];
 let adjN = 0; const dist = {};
-// B3 非小阳线封顶 70 分在资金加分后仍须成立（否则资金 +19 可把 70 抬到 89，绕过回测校准）
+// B3 非小阳线封顶 70 分在资金加分后仍须成立（否则资金加分可把 70 抬到 80+，绕过回测校准）
 const b3NonSmallYang = r => {
+  if (r.b3c === 1) return true;
   const rs = d.details && d.details[r.c] && d.details[r.c].B3;
   return Array.isArray(rs) && rs.some(x => /^非小阳线/.test(String(Array.isArray(x) ? x[0] : (x && x.t) || '')));
 };
 for (const r of d.stocks) {
   const base = r.b || r.s;
-  const adj = fundAdjust(r).adj;
-  if (adj) { r.b = base; r.fa = adj; r.s = base.map(v => v > 0 ? Math.max(0, Math.min(100, v + adj)) : 0); adjN++; dist[adj] = (dist[adj] || 0) + 1; }
-  else if (r.b || r.fa != null) { r.s = base.map(v => Math.max(0, Math.min(100, v))); delete r.b; delete r.fa; }
+  const adjGen = fundAdjust(r).adj;
+  const adjB2 = fundAdjust(r, 'B2').adj;
+  const adjs = KEYS.map(k => k === 'B2' ? adjB2 : adjGen);
+  r.b = base; r.fa = adjGen;
+  if (adjB2 !== adjGen) r.fa2 = adjB2; else delete r.fa2;
+  const av = r.av || 0, av2 = r.av2 != null ? r.av2 : av;
+  const avs = KEYS.map(k => k === 'B2' ? av2 : av);
+  r.s = base.map((v, i) => v > 0 ? Math.max(0, Math.min(100, v + adjs[i] + avs[i])) : 0);
   if (r.s[2] > 70 && b3NonSmallYang(r)) r.s[2] = 70;
+  if (adjGen) { adjN++; dist[adjGen] = (dist[adjGen] || 0) + 1; }
 }
 d.flowAt = new Date().toISOString();
 fs.writeFileSync(OUT, JSON.stringify(d));

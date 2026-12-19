@@ -151,42 +151,43 @@ function turnoverRisk(r){
 // ===== 资金流与筹码（腾讯自选股 WeStock：asfund 主力资金 + chip 筹码；由 scripts/flow.mjs 写入字段）=====
 // 字段：mf/mf5/mf10/mf20=今日/5/10/20日主力净流入(亿)，jf=超大单净流入(亿)；
 //       pr=获利盘比例%，ac=平均成本(元)，c90/c70=90%/70%筹码集中度
-// 规则参考 templates/a-stock-analysis（analyze_capital / analyze_chip）与 SKILL.md 评分表：
-//   主力大幅净流入 +8 / 净流入 +4（流出对称）；5/10/20日持续同向 ±5，5/10日 ±3；
-//   获利盘 30–70% 结构健康 +5、>80% 获利盘过多 −5、<20% 套牢盘重 −3；
-//   90%集中度 <20 筹码集中 +5、>35 筹码分散 −5
+// 规则经 2025-12~2026-12 两段行情（样本外 2025-12~2026-06 + 样本内 2026-06~12）逐条检验后只保留方向一致的项：
+//   主力大幅净流入 +8 / 净流入 +4 / 大幅净流出 −8（普通净流出不再扣分）；
+//   5/10/20日持续净流入 +5、5/10日净流入 +3、5/10/20日持续净流出 −5（5/10日净流出不再扣分）；
+//   获利盘 <20% 套牢盘重 −3；获利盘 30~70% 加分与 >80% 扣分两段行情方向不一致已取消；
+//   90%集中度 <13 +5、>30 −5；
+//   B2（突破次日买点）对资金流不敏感（两段样本方向相反），只保留筹码项，不做资金流加减分。
 const FUND = {
   BIG: 1, RATIO: 10,                 // 今日主力净流入 ≥1亿 或 ≥今日成交额10% 视为"大幅"
   P_FLOW_BIG: 8, P_FLOW: 4, P_PERSIST: 5, P_PERSIST_HALF: 3,
-  PR_GOOD_LO: 30, PR_GOOD_HI: 70, PR_MANY: 80, PR_FEW: 20,
-  P_PR_GOOD: 5, P_PR_MANY: -5, P_PR_FEW: -3,
+  PR_MANY: 80, PR_FEW: 20,
+  P_PR_MANY: 0, P_PR_FEW: -3,
   // 集中度：SKILL 原阈值 <20 / >35 是按它自己的 0-100 筹码分标定的；实测全市场 c90 中位数 18.4，<20 会命中 59% 的股票，
   // 这里按实际分布校准为 <13（约前 19%）/ >30（约前 10%）
   CONC_LO: 13, CONC_HI: 30, P_CONC: 5,
 };
 function fmtYi(x){ return (x > 0 ? '+' : '') + Number(x).toFixed(2) + '亿'; }
-function fundAdjust(r){
+function fundAdjust(r, strategy){
   if(!r) return {adj:0, items:[], tags:[]};
   const items=[], tags=[]; const fin=x=>x!=null&&isFinite(x);
+  const isB2 = strategy === 'B2';
   if(fin(r.mf)){
-    const ratio = r.a > 0 ? r.mf / r.a * 100 : 0;
-    if(r.mf >= FUND.BIG || ratio >= FUND.RATIO) items.push({t:`资金·主力大幅净流入（今日 ${fmtYi(r.mf)}，占成交额 ${ratio.toFixed(1)}%）`, v:FUND.P_FLOW_BIG});
-    else if(r.mf > 0) items.push({t:`资金·主力净流入（今日 ${fmtYi(r.mf)}）`, v:FUND.P_FLOW});
-    else if(r.mf <= -FUND.BIG || ratio <= -FUND.RATIO) items.push({t:`资金·主力大幅净流出（今日 ${fmtYi(r.mf)}，占成交额 ${ratio.toFixed(1)}%）`, v:-FUND.P_FLOW_BIG});
-    else if(r.mf < 0) items.push({t:`资金·主力净流出（今日 ${fmtYi(r.mf)}）`, v:-FUND.P_FLOW});
-    if(fin(r.mf5) && fin(r.mf10)){
-      const s20 = fin(r.mf20) ? `，20日 ${fmtYi(r.mf20)}` : '';
-      if(r.mf5 > 0 && r.mf10 > 0 && (!fin(r.mf20) || r.mf20 > 0)) items.push({t:`资金·5/10/20日持续净流入（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}${s20}）`, v:FUND.P_PERSIST});
-      else if(r.mf5 > 0 && r.mf10 > 0) items.push({t:`资金·5/10日净流入（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}，20日 ${fmtYi(r.mf20)}）`, v:FUND.P_PERSIST_HALF});
-      else if(r.mf5 < 0 && r.mf10 < 0 && fin(r.mf20) && r.mf20 < 0) items.push({t:`资金·5/10/20日持续净流出（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}，20日 ${fmtYi(r.mf20)}）`, v:-FUND.P_PERSIST});
-      else if(r.mf5 < 0 && r.mf10 < 0) items.push({t:`资金·5/10日净流出（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}${s20}）`, v:-FUND.P_PERSIST_HALF});
-    }
     tags.push({t:`主力 ${fmtYi(r.mf)}`, cls: r.mf >= 0 ? 'g' : 'r'});
+    if(!isB2){
+      const ratio = r.a > 0 ? r.mf / r.a * 100 : 0;
+      if(r.mf >= FUND.BIG || ratio >= FUND.RATIO) items.push({t:`资金·主力大幅净流入（今日 ${fmtYi(r.mf)}，占成交额 ${ratio.toFixed(1)}%）`, v:FUND.P_FLOW_BIG});
+      else if(r.mf > 0) items.push({t:`资金·主力净流入（今日 ${fmtYi(r.mf)}）`, v:FUND.P_FLOW});
+      else if(r.mf <= -FUND.BIG || ratio <= -FUND.RATIO) items.push({t:`资金·主力大幅净流出（今日 ${fmtYi(r.mf)}，占成交额 ${ratio.toFixed(1)}%）`, v:-FUND.P_FLOW_BIG});
+      if(fin(r.mf5) && fin(r.mf10)){
+        const s20 = fin(r.mf20) ? `，20日 ${fmtYi(r.mf20)}` : '';
+        if(r.mf5 > 0 && r.mf10 > 0 && (!fin(r.mf20) || r.mf20 > 0)) items.push({t:`资金·5/10/20日持续净流入（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}${s20}）`, v:FUND.P_PERSIST});
+        else if(r.mf5 > 0 && r.mf10 > 0) items.push({t:`资金·5/10日净流入（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}，20日 ${fmtYi(r.mf20)}）`, v:FUND.P_PERSIST_HALF});
+        else if(r.mf5 < 0 && r.mf10 < 0 && fin(r.mf20) && r.mf20 < 0) items.push({t:`资金·5/10/20日持续净流出（5日 ${fmtYi(r.mf5)}，10日 ${fmtYi(r.mf10)}，20日 ${fmtYi(r.mf20)}）`, v:-FUND.P_PERSIST});
+      }
+    }
   }
   if(fin(r.pr)){
-    if(r.pr > FUND.PR_MANY) items.push({t:`筹码·获利盘 ${r.pr}%（>${FUND.PR_MANY}% 获利盘过多，有抛压）`, v:FUND.P_PR_MANY});
-    else if(r.pr < FUND.PR_FEW) items.push({t:`筹码·获利盘 ${r.pr}%（<${FUND.PR_FEW}% 套牢盘重）`, v:FUND.P_PR_FEW});
-    else if(r.pr >= FUND.PR_GOOD_LO && r.pr <= FUND.PR_GOOD_HI) items.push({t:`筹码·获利盘 ${r.pr}%（${FUND.PR_GOOD_LO}–${FUND.PR_GOOD_HI}% 结构健康）`, v:FUND.P_PR_GOOD});
+    if(r.pr < FUND.PR_FEW) items.push({t:`筹码·获利盘 ${r.pr}%（<${FUND.PR_FEW}% 套牢盘重）`, v:FUND.P_PR_FEW});
   }
   if(fin(r.c90)){
     if(r.c90 < FUND.CONC_LO) items.push({t:`筹码·90%集中度 ${r.c90}（<${FUND.CONC_LO} 筹码集中，主力控盘可能）`, v:FUND.P_CONC});
@@ -204,6 +205,19 @@ function fundAdjust(r){
   }
   if(chipTag) tags.push(chipTag);
   return {adj: items.reduce((a, x) => a + x.v, 0), items, tags};
+}
+
+// ===== 活跃市值（指南针 0AMV 复刻；scripts/amv.mjs 计算 amv.json 后调用本函数）=====
+// 两段行情（2025-12~2026-06 与 2026-06~2026-12）检验后只保留两段方向一致的加分项：
+//   AMV 当日 ≥+4%（多头确认日）→ 全部策略 +5（B2/B3 两段超额均为正，B1 胜率与 5/10 日表现更好）；
+//   AMV 站上 20 日均线 ≥+2%（多头趋势）→ B1/B3 +3（B1 两段均为正超额，B3 改善 5/10 日）；
+//   空头趋势（5日 ≤−5% / 10日 ≤−8%）只在样本内熊市有效、样本外走平甚至反向，不做扣分，仅用于复盘展示与仓位纪律。
+const AMV_ADJ = { CONFIRM: 4, P_CONFIRM: 5, TREND: 2, P_TREND: 3 };
+function amvAdjust(chg, maDev, strategy){
+  if(chg == null || !isFinite(chg)) return {adj:0, items:[]};
+  if(chg >= AMV_ADJ.CONFIRM) return {adj:AMV_ADJ.P_CONFIRM, items:[{t:`活跃市值·当日 ${chg > 0 ? '+' : ''}${(+chg).toFixed(2)}% ≥+4% 多头确认日`, v:AMV_ADJ.P_CONFIRM}]};
+  if(strategy !== 'B2' && maDev != null && isFinite(maDev) && maDev >= AMV_ADJ.TREND) return {adj:AMV_ADJ.P_TREND, items:[{t:`活跃市值·站上20日均线 ${maDev > 0 ? '+' : ''}${(+maDev).toFixed(1)}%（多头趋势）`, v:AMV_ADJ.P_TREND}]};
+  return {adj:0, items:[]};
 }
 
 // ===== 交易计划：止损价 / 止盈价（依据 strategies/*.md 的止损与盈亏比规则；详情页与选股列表共用）=====
@@ -655,4 +669,4 @@ function shapeSimilarity(a, b) {
   return Math.round(1000 * Math.max(0, Math.min(1, sim))) / 1000;
 }
 
-if (typeof module !== 'undefined') module.exports = { scoreStock, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, detectDistribution, DIST, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };
+if (typeof module !== 'undefined') module.exports = { scoreStock, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };
