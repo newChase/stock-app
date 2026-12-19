@@ -282,7 +282,7 @@ const STRAT_DATA={
       {h:'形态要求',table:[['类型','说明'],['标准B3','B2放量中长阳 → B3缩量小阳线，站在B2收盘价上方'],['灵活B3','B2后接长阳 → 长阳后的小阳线才算B3']]},
       {h:'交易参数',table:[['项目','内容'],['确定性','最高（B3>B2>B1）'],['收益','B1>B2>B3'],['持仓','不破B3止损就持有'],['止损一','B3阳线最低点（2-3%）'],['止损二','B2大阳线中间值（3-4%）']]},
       {h:'持有纪律',p:'未破止损就一直持有，出现放量阴线减仓50%。B3经过两层确认，要给时间证明自己。'},
-      {h:'附加规则',p:'辅助形态风险扣分：锤子线（下降趋势长下影）−5；四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）−5。两段回测中 B3 锤子线次日明显偏弱，只做风险扣分，不做加分。'},
+      {h:'附加规则',p:'小阳缩半量：B3 当天为 0~3% 小阳线且成交量 ≤ 昨日（B2 大阳线）成交量的 50% → B3 分数 +5（两段回测次日/5日超额均优于普通小阳）；注意是相对昨日半量，不是相对 20 日均量。风险扣分：锤子线（下降趋势长下影）−5；四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）−5。'},
     ]},
   brick:{title:'砖型图',color:'var(--yellow)',
     sections:[
@@ -331,8 +331,8 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=21"></script>
-<script src="templates-builtin.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="scorer.js?v=22"></script>
+<script src="templates-builtin.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

@@ -257,7 +257,7 @@ function calcTradePlan(bars, key) {
 
 // ===== 辅助形态（两段行情回测后接入）：B1 多方炮 / 锤子线 / 四分之三阴量线 =====
 function detectAuxPatterns(dk){
-  const out={dfp:false,hammer:false,yz34:false};
+  const out={dfp:false,hammer:false,yz34:false,b3Half:false};
   const n=dk?dk.length:0; if(n<22) return out;
   const o=dk.map(d=>d.open),c=dk.map(d=>d.close),h=dk.map(d=>d.high),l=dk.map(d=>d.low),v=dk.map(d=>d.vol);
   const i=n-1,p=n-2,p2=n-3;
@@ -273,6 +273,9 @@ function detectAuxPatterns(dk){
   const pv20=v.slice(p-20,p).reduce((a,b)=>a+b,0)/20;
   const prevHigh10=Math.max(...h.slice(p-10,p));
   out.yz34=!!(c[p]>o[p]&&pv20>0&&v[p]>=1.5*pv20&&c[p]>prevHigh10&&c[i]<o[i]&&v[i]>0.5*v[p]&&v[i]<1.0*v[p]);
+  // B3 小阳缩半量：今日为 0~3% 小阳线，且今日成交量 ≤ 昨日成交量的 50%（相对 B2 大阳线缩半量）
+  const chgPct=(c[i]/c[p]-1)*100;
+  out.b3Half=!!(c[i]>=o[i]&&chgPct>=0&&chgPct<3&&v[i]<=0.5*v[p]);
   return out;
 }
 
@@ -606,6 +609,8 @@ function scoreStock(dk, wk, meta){
     b3Final=addAux(b3reasons,b3Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
   }
   if(aux.hammer) b3Final=addAux(b3reasons,b3Final,-5,'锤子线（下降趋势长下影·回测次日偏弱）');
+  // B3 小阳缩半量（今日量≤昨日50%）：两段行情次日/5日超额均优于普通小阳，+5
+  if(aux.b3Half) b3Final=addAux(b3reasons,b3Final,5,'B3小阳缩半量（今日量≤昨日50%·两段回测偏强）');
 
   // --- 经验门槛：高分 B1 必须 J<10；J 10~16 观察区封顶 75；J≥16 封顶 35；非 B1 次日+≥3.8% 的 B2 封顶 35 ---
   // CAP=35 低于默认筛选线 60（后续资金筹码最多 +23 也到不了 60）；J_CAP=75 低于高分线 80
