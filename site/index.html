@@ -165,6 +165,24 @@ tr:last-child td{border:none}
 .plan-chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
 .plan-bad{color:var(--red);font-weight:600}
 .plan-ok{color:var(--green);font-weight:600}
+/* 交易纪律提示与过滤 */
+.disc-amv{margin:0 12px 8px;padding:8px 10px;border-radius:10px;font-size:12px;line-height:1.5;border:1px solid var(--border);background:var(--bg2);display:flex;flex-wrap:wrap;gap:3px 8px;align-items:baseline}
+.disc-amv.ok{border-color:rgba(34,197,94,.45)}
+.disc-amv.weak{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.08)}
+.disc-amv b{font-size:12px}
+.disc-amv .amv5{font-weight:600;color:var(--text)}
+.disc-row{padding-top:0}
+.disc-row label{color:var(--text)}
+.disc-box{margin:0 12px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;font-size:12px;color:var(--muted)}
+.disc-box summary{padding:7px 10px;cursor:pointer;color:var(--text);font-weight:600;font-size:12px;list-style:none;display:flex;align-items:center;gap:6px}
+.disc-box summary::-webkit-details-marker{display:none}
+.disc-box summary:after{content:'展开 ▾';margin-left:auto;font-weight:400;color:var(--muted);font-size:11px}
+.disc-box[open] summary:after{content:'收起 ▴'}
+.disc-body{padding:7px 10px 9px;line-height:1.65;border-top:1px dashed var(--border)}
+.disc-body>div+div{margin-top:3px}
+.disc-body b{color:var(--text)}
+.disc-foot{color:var(--muted);font-size:11px;margin-top:5px!important}
+.disc-ok{color:var(--green)} .disc-warn{color:var(--yellow)} .disc-bad{color:var(--red)}
 </style>
 </head>
 <body>
@@ -178,6 +196,24 @@ tr:last-child td{border:none}
     <button class="btn btn-primary btn-sm" id="scan-btn" onclick="triggerScan()">🔄 实时扫描全市场</button>
     <span class="scan-status" id="scan-status"></span>
   </div>
+  <div id="disc-amv"></div>
+  <div class="row2 disc-row">
+    <label title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> 仅任一策略≥80</label>
+    <label title="个人账本：J&lt;0 或 当日跌≥3% 的买点明显亏损"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（J≥0 且当日&gt;-3%）</label>
+    <label title="个人账本：J≥70 的买点波动大、易追高"><input type="checkbox" id="f-j70" onchange="renderPick()"> 排除J≥70追高</label>
+    <label title="个人账本：AMV 5日&lt;0 时买入平均收益为负"><input type="checkbox" id="f-amv" onchange="renderPick()"> AMV5日&lt;0不出手</label>
+  </div>
+  <details class="disc-box">
+    <summary>🛡 交易纪律（来自个人账本复盘）</summary>
+    <div class="disc-body">
+      <div><b>选股</b>：任一策略最高分≥80才重点看，&lt;60放弃；个人账本里B3高分为主时偏弱，优先B1/B2。</div>
+      <div><b>买点</b>：J&lt;0或当日跌≥3%不接飞刀；J≥70不追高；强势突破票只小仓独立止损。</div>
+      <div><b>仓位</b>：单只首仓≤3万（约10%总资产），单只总仓≤5万；最多1~2笔，<b>禁止≥3笔补仓摊平</b>。</div>
+      <div><b>止损/持有</b>：开仓前设-4%~-5%硬止损；不补亏损单；盈利单按趋势持有，目标8~14天。</div>
+      <div><b>环境/ETF</b>：AMV5日&lt;0新开仓减半或只看最高分≥80；主题ETF≤3~5万，不重仓短炒；短融ETF/逆回购作现金管理。</div>
+      <div class="disc-foot">以上为个人历史成交复盘经验，不构成收益保证；小样本结论需结合策略回测。</div>
+    </div>
+  </details>
   <div class="row2">
     <label>最低分 <select id="f-min" onchange="renderPick()"><option>50</option><option selected>60</option><option>70</option><option>80</option></select></label>
     <label><input type="checkbox" id="f-main" checked onchange="renderPick()"> 仅主板(排除创业/科创)</label>
@@ -331,8 +367,8 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=22"></script>
-<script src="templates-builtin.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="scorer.js?v=23"></script>
+<script src="templates-builtin.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>

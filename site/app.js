@@ -50,6 +50,7 @@ function itemHtml(r, sc, label) {
   const extraTags = distTag + (pen ? `<span class="tag r">踩坑相似 打分−${pen.pen}</span>` : '') +
     tr.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
     fu.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
+    discTags(r) +
     (pm && pm.sim >= POS_SHOW ? `<span class="tag p">≈${esc(pm.t.name)} ${Math.round(pm.sim * 100)}%</span>` : '') +
     (r.m != null && Math.abs(r.m) >= 10 ? `<span class="tag ${r.m > 0 ? 'b' : 'r'}">MACD ${r.m > 0 ? '+' : ''}${r.m}</span>` : '');
   return `<div class="result-item" onclick="openDetail('${r.c}')">
@@ -77,6 +78,47 @@ function itemHtml(r, sc, label) {
 }
 function bestLabel(r) { const i = r.s.indexOf(Math.max(...r.s)); return KEYS[i]; }
 
+// ===== 交易纪律（来自个人账本复盘结论，2026-12-20）=====
+function amv5Change() {
+  if (!AMV || !Array.isArray(AMV.history) || AMV.history.length < 6) return null;
+  const h = AMV.history, a = h[h.length - 6], b = h[h.length - 1];
+  return (a && b && a.l > 0) ? (b.l / a.l - 1) * 100 : null;
+}
+function discTags(r) {
+  const out = [];
+  if (r.j != null && r.j < 0) out.push(`<span class="tag r">J&lt;0 未止跌</span>`);
+  if (r.g != null && r.g <= -3) out.push(`<span class="tag r">当日跌${Math.abs(r.g).toFixed(1)}% 勿接</span>`);
+  if (r.j != null && r.j >= 70) out.push(`<span class="tag y">J≥70 不追高</span>`);
+  return out.join('');
+}
+function discAmvHtml() {
+  const a5 = amv5Change();
+  if (a5 == null) return `<div class="disc-amv"><b>活跃市值5日</b><span>加载中…</span></div>`;
+  const weak = a5 < 0;
+  return `<div class="disc-amv ${weak ? 'weak' : 'ok'}">
+    <b>${weak ? '⚠ 市场环境偏弱' : '✅ 市场环境正常'}</b>
+    <span class="amv5">AMV 5日 ${a5 > 0 ? '+' : ''}${a5.toFixed(2)}%${AMV && AMV.date ? ' · ' + esc(AMV.date) : ''}</span>
+    <span>${weak ? '新开仓减半，只看最高分≥80，禁止补仓' : '按纪律执行：高分优先 · 单只首仓≤3万 · 最多2笔 · -5%止损'}</span>
+  </div>`;
+}
+function discDetailHtml(r) {
+  const maxS = Math.max(...r.s);
+  const a5 = amv5Change();
+  const row = (cls, k, v) => `<div class="detail-row"><span class="detail-key">${k}</span><span class="detail-val ${cls}">${v}</span></div>`;
+  const rows = [];
+  rows.push(row(maxS >= 80 ? 'disc-ok' : maxS >= 60 ? 'disc-warn' : 'disc-bad', '最高分', `${maxS} 分 · ${maxS >= 80 ? '✓ ≥80，重点候选' : maxS >= 60 ? '⚠ 60~80，需额外确认' : '✕ <60，建议放弃'}`));
+  const j = r.j;
+  rows.push(row(j == null ? '' : j < 0 ? 'disc-bad' : j <= 40 ? 'disc-ok' : j < 70 ? 'disc-warn' : 'disc-bad', 'KDJ-J', j == null ? '-' : `${j.toFixed(1)} · ${j < 0 ? '超跌未止跌，不接飞刀' : j <= 40 ? '0~40 相对较优' : j < 70 ? '40~70 偏高' : '≥70 不追高'}`));
+  const g = r.g;
+  rows.push(row(g == null ? '' : g <= -3 ? 'disc-bad' : g < 0 ? 'disc-warn' : 'disc-ok', '当日涨跌', g == null ? '-' : `${g >= 0 ? '+' : ''}${g.toFixed(2)}% · ${g <= -3 ? '跌超3%，勿接飞刀' : g < 0 ? '下跌日，等止跌确认' : '非下跌日'}`));
+  rows.push(row(a5 == null ? '' : a5 < 0 ? 'disc-warn' : 'disc-ok', 'AMV 5日', a5 == null ? '加载中…' : `${a5 > 0 ? '+' : ''}${a5.toFixed(2)}% · ${a5 < 0 ? '环境偏弱：新开仓减半，只做最高分≥80' : '环境正常'}`));
+  rows.push(`<div class="plan-note">仓位：单只首仓≤3万、单只总仓≤5万、最多2笔；<b>禁止≥3笔摊平补仓</b>。止损：参考交易计划，亏损 -4%~-5% 坚决处理；盈利单按趋势持有，目标 8~14 天，不 1~2 天乱卖。</div>`);
+  return `<div class="card" style="margin:0 0 12px">
+    <h3>🛡 交易纪律检查 <span style="font-size:11px;font-weight:400;color:var(--muted)">（来自个人账本复盘）</span></h3>
+    ${rows.join('')}
+  </div>`;
+}
+
 // ===== 选股页 =====
 function renderSeg() {
   $('pick-seg').innerHTML = [-1, 0, 1, 2, 3, 4].map(i =>
@@ -100,6 +142,15 @@ function filtered() {
     (chipF === 'pr' ? (r.pr != null && r.pr >= 30 && r.pr <= 70) :
      chipF === 'conc' ? (r.c90 != null && r.c90 < 20) :
      chipF === 'above' ? (r.ac != null && r.p > r.ac) : true);
+  // 交易纪律过滤（个人账本复盘）
+  const highEl = $('f-high80'), highOnly = highEl ? highEl.checked : false;
+  const diveEl = $('f-dive'), noDive = diveEl ? diveEl.checked : false;
+  const j70El = $('f-j70'), noJ70 = j70El ? j70El.checked : false;
+  const amvEl = $('f-amv'), amvGate = amvEl ? amvEl.checked : false;
+  const a5 = amv5Change();
+  const failDive = r => (r.j != null && r.j < 0) || (r.g != null && r.g <= -3);
+  const failJ70 = r => r.j != null && r.j >= 70;
+  const amvWeakBlock = amvGate && a5 != null && a5 < 0;
   // 可交易性过滤：ST、次新（上市不足240个交易日）、涨停封板/一字板、成交额、低价股、换手率风险
   const fails = r =>
     (noSt && r.st) ||
@@ -111,10 +162,13 @@ function filtered() {
     (noTurn && turnoverRisk(r).block) ||
     (noDist && (r.dh || r.dm)) ||
     (mainOnly && !isMainBoard(r.c)) ||
+    (noDive && failDive(r)) ||
+    (noJ70 && failJ70(r)) ||
+    amvWeakBlock ||
     !flowOk(r) || !chipOk(r);
-  const passedScore = DATA.stocks.filter(r => scoreOf(r) >= min && (!onlyWeek || r.w === 2));
+  const passedScore = DATA.stocks.filter(r => (highOnly ? Math.max(...r.s) >= 80 : scoreOf(r) >= min) && (!onlyWeek || r.w === 2));
   const list = passedScore.filter(r => !fails(r));
-  const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, fv: 0, turn: 0, dist: 0, main: 0, flow: 0, chip: 0 };
+  const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, fv: 0, turn: 0, dist: 0, main: 0, dive: 0, j70: 0, amv: 0, flow: 0, chip: 0 };
   for (const r of passedScore) {
     if (noSt && r.st) drop.st++;
     if (noNew && (r.l || 0) < 240) drop.new++;
@@ -125,6 +179,9 @@ function filtered() {
     if (noTurn && turnoverRisk(r).block) drop.turn++;
     if (noDist && (r.dh || r.dm)) drop.dist++;
     if (mainOnly && !isMainBoard(r.c)) drop.main++;
+    if (noDive && failDive(r)) drop.dive++;
+    if (noJ70 && failJ70(r)) drop.j70++;
+    if (amvWeakBlock) drop.amv++;
     if (flowF && !flowOk(r)) drop.flow++;
     if (chipF && !chipOk(r)) drop.chip++;
   }
@@ -134,14 +191,27 @@ function filtered() {
 }
 function renderPick() {
   const el = $('pick-list');
+  const amvBox = $('disc-amv');
+  if (amvBox) amvBox.innerHTML = discAmvHtml();
   if (!DATA) { el.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">正在加载全市场评分…</div></div>`; return; }
   const list = filtered();
   const d = list._drop || {};
-  const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.fv && `市值<60亿 ${d.fv}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.main && `非主板 ${d.main}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
+  const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.fv && `市值<60亿 ${d.fv}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.main && `非主板 ${d.main}`, d.dive && `不接飞刀 ${d.dive}`, d.j70 && `J≥70追高 ${d.j70}`, d.amv && `AMV5日偏弱 ${d.amv}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
+  const actDisc = [
+    ($('f-high80') && $('f-high80').checked) && '仅任一策略≥80',
+    ($('f-dive') && $('f-dive').checked) && '不接飞刀',
+    ($('f-j70') && $('f-j70').checked) && '排除J≥70',
+    ($('f-amv') && $('f-amv').checked) && 'AMV5日<0不出手',
+  ].filter(Boolean).join(' · ');
   $('stat').innerHTML = `数据日期 ${DATA.date} · 全市场 ${DATA.total} 只 · 符合条件 <b style="color:var(--text)">${list.length}</b> 只` +
+    (actDisc ? `<br>纪律过滤：${actDisc}` : '') +
     (dropTxt ? `<br>已剔除：${dropTxt}` : '');
+  const a5 = amv5Change();
+  const amvWeak = $('f-amv') && $('f-amv').checked && a5 != null && a5 < 0;
   el.innerHTML = list.slice(0, pickLimit).map(r => itemHtml(r, scoreOf(r), curStrat < 0 ? bestLabel(r) : KEYS[curStrat])).join('')
-    || `<div class="empty">没有符合条件的股票，试试降低最低分</div>`;
+    || (amvWeak
+      ? `<div class="empty">⚠ AMV 5日 ${a5.toFixed(2)}% 市场偏弱，纪律过滤「AMV5日<0不出手」已暂停开仓<br>可取消该过滤查看候选，或等环境转强再出手</div>`
+      : `<div class="empty">没有符合条件的股票，试试降低最低分或取消部分纪律过滤</div>`);
   $('more').style.display = list.length > pickLimit ? '' : 'none';
   scanSyncLabel();
 }
@@ -775,6 +845,7 @@ function openDetail(code) {
         <div class="score-label">${bestName}</div>
       </div>
     </div>
+    <div id="disc-detail">${discDetailHtml(r)}</div>
     <div class="card" style="margin:0 0 12px;padding:12px 10px 10px">
       <div style="display:flex;align-items:baseline;gap:8px;padding:0 4px 4px">
         <h3 style="margin:0">K线走势</h3>
@@ -940,7 +1011,13 @@ function loadReview() {
       AMV = a || null;
       AMV_MAP = new Map(((AMV && AMV.history) || []).map(x => [x.d, x]));
     })
-    .finally(() => { reviewLoading = false; if ($('page-review') && $('page-review').classList.contains('active')) renderReview(); });
+    .finally(() => {
+      reviewLoading = false;
+      if ($('page-review') && $('page-review').classList.contains('active')) renderReview();
+      if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+      const dd = $('disc-detail');
+      if (dd && currentDetail) dd.innerHTML = discDetailHtml(currentDetail);
+    });
 }
 function setReviewStrat(i) { reviewStrat = i; renderReview(); }
 function amvCardHtml() {
