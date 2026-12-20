@@ -358,9 +358,8 @@ async function fetchKline(code) {
       if (res.ok) {
         const j = await res.json();
         if (j && Array.isArray(j.b) && j.b.length) {
-          const bars = j.b.map(k => ({ date: DATA.dates[k[0]], open: k[1], high: k[2], low: k[3], close: k[4], vol: k[5] }));
-          klineCache.set(code, bars);
-          return bars;
+          const bars = j.b.map(k => ({ date: DATA.dates[k[0]], open: k[1], high: k[2], low: k[3], close: k[4], vol: k[5] })).filter(b => b.date);
+          if (bars.length) { klineCache.set(code, bars); return bars; }
         }
       }
     } catch (e) { /* 回退到在线接口 */ }
@@ -403,19 +402,158 @@ function buildSeries(bars) {
 }
 function kRangeOptions(period) { return period === 'week' ? [30, 60] : [60, 120, 250]; }
 
+// ===== 成交量下方的副图（大盘指数 / KDJ / MACD / BOLL / 单针下20 / 砖形图，可单独隐藏） =====
+const KLINE_SUBS = [
+  { id: 'index', name: '大盘指数', h: 118 },
+  { id: 'kdj', name: 'KDJ', h: 90 },
+  { id: 'macd', name: 'MACD', h: 90 },
+  { id: 'boll', name: 'BOLL', h: 90 },
+  { id: 'needle', name: '单针下20', h: 90 },
+  { id: 'brick', name: '砖形图', h: 90 },
+];
+const K_SUB_KEY = 'klineSubs_v1';
+function loadKSubPrefs() {
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem(K_SUB_KEY) || '{}') || {}; } catch (e) {}
+  const out = {};
+  for (const s of KLINE_SUBS) out[s.id] = p[s.id] !== false;
+  return out;
+}
+let kSubPrefs = loadKSubPrefs();
+function saveKSubPrefs() { try { localStorage.setItem(K_SUB_KEY, JSON.stringify(kSubPrefs)); } catch (e) {} }
+function renderSubBar() {
+  const bar = $('kline-sub-bar');
+  if (bar) {
+    const anyOn = KLINE_SUBS.some(s => kSubPrefs[s.id]);
+    bar.innerHTML = `<span class="k-sub-label">副图</span>` +
+      KLINE_SUBS.map(s => `<button class="kbtn${kSubPrefs[s.id] ? ' on' : ''}" onclick="toggleKSub('${s.id}')">${s.name}</button>`).join('') +
+      `<button class="kbtn" onclick="toggleAllKSubs()">${anyOn ? '全部隐藏' : '全部显示'}</button>`;
+  }
+  for (const s of KLINE_SUBS) {
+    const el = $('sub-' + s.id);
+    if (el) el.style.display = kSubPrefs[s.id] ? '' : 'none';
+  }
+}
+function toggleKSub(id, force) {
+  kSubPrefs[id] = typeof force === 'boolean' ? force : !kSubPrefs[id];
+  saveKSubPrefs();
+  renderSubBar();
+  if (kState && kState.series) drawKline();
+}
+function toggleAllKSubs() {
+  const show = !KLINE_SUBS.some(s => kSubPrefs[s.id]);
+  for (const s of KLINE_SUBS) kSubPrefs[s.id] = show;
+  saveKSubPrefs();
+  renderSubBar();
+  if (kState && kState.series) drawKline();
+}
+
+function calcBOLL(closes, n = 20, k = 2) {
+  const mid = [], up = [], low = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (i < n - 1) { mid.push(null); up.push(null); low.push(null); continue; }
+    let sum = 0;
+    for (let j = i - n + 1; j <= i; j++) sum += closes[j];
+    const m = sum / n;
+    let v = 0;
+    for (let j = i - n + 1; j <= i; j++) v += (closes[j] - m) * (closes[j] - m);
+    const sd = Math.sqrt(v / n);
+    mid.push(m); up.push(m + k * sd); low.push(m - k * sd);
+  }
+  return { mid, up, low };
+}
+function buildSubIndicators(series) {
+  const closes = series.map(b => b.close), highs = series.map(b => b.high), lows = series.map(b => b.low);
+  return {
+    kdj: calcKDJ(highs, lows, closes, 9),
+    macd: calcMACD(closes),
+    boll: calcBOLL(closes, 20, 2),
+    wash: calcWashout(closes, lows, 3, 21),
+    brick: calcBrick(closes, highs, lows),
+  };
+}
+let idxBarsCache = null, idxLoading = null, idxErr = '';
+async function fetchIndexBars() {
+  if (idxBarsCache) return idxBarsCache;
+  if (idxLoading) return idxLoading;
+  idxLoading = (async () => {
+    const sym = 'sh000001';
+    let lastErr = null;
+    for (let attempt = 0; attempt < KLINE_HOSTS.length; attempt++) {
+      try {
+        const res = await fetchWithTimeout(`${KLINE_HOSTS[attempt]}?param=${sym},day,,,640,qfq`, 8000);
+        const text = await res.text();
+        if (!text.trimStart().startsWith('{')) throw new Error('接口被限流');
+        const d = JSON.parse(text);
+        const node = (d && d.data && d.data[sym]) || {};
+        const ks = node.qfqday || node.day;
+        if (!ks || !ks.length) throw new Error('无指数数据');
+        const bars = ks.map(k => ({ date: k[0], open: +k[1], close: +k[2], high: +k[3], low: +k[4], vol: +(k[5] || 0) }));
+        idxBarsCache = bars;
+        idxErr = '';
+        return bars;
+      } catch (e) { lastErr = e; }
+    }
+    idxErr = (lastErr && lastErr.message) || '加载失败';
+    throw lastErr || new Error('网络错误');
+  })().finally(() => { idxLoading = null; });
+  return idxLoading;
+}
+function weekMondayOf(dateStr) {
+  const dt = new Date(dateStr + 'T00:00:00Z');
+  return new Date(dt - ((dt.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
+}
+function buildIndexSeries() {
+  if (!kState || !kState.series) return;
+  const bars = kState.indexBars || [], series = kState.series;
+  const out = new Array(series.length).fill(null);
+  if (bars.length) {
+    if (kState.period === 'week') {
+      const iw = toWeeklyBars(bars);
+      let j = -1;
+      for (let i = 0; i < series.length; i++) {
+        const wk = weekMondayOf(series[i].date);
+        while (j + 1 < iw.length && weekMondayOf(iw[j + 1].date) <= wk) j++;
+        if (j >= 0) out[i] = iw[j];
+      }
+    } else {
+      let j = -1;
+      for (let i = 0; i < series.length; i++) {
+        const d = series[i].date;
+        while (j + 1 < bars.length && bars[j + 1].date <= d) j++;
+        if (j >= 0) out[i] = bars[j];
+      }
+    }
+  }
+  kState.indexSeries = out;
+}
+
 function initKline(code) {
-  kState = { code, period: 'day', range: 60, hover: -1, series: null, day: null };
+  kState = { code, period: 'day', range: 60, hover: -1, series: null, day: null, indexBars: null, indexSeries: null, indexState: 'loading' };
   const info = $('kline-info'), cv = $('kline-canvas'), err = $('kline-err');
   info.textContent = 'K线加载中…';
   cv.style.display = 'none'; err.style.display = 'none';
   bindKlineEvents();
   drawKlineButtons();
+  renderSubBar();
   fetchKline(code).then(bars => {
     if (!kState || kState.code !== code) return;
     kState.day = bars;
     rebuildSeries();
     cv.style.display = 'block';
     requestAnimationFrame(() => { drawKline(); renderPlanCard(); renderMemCard(); });
+    fetchIndexBars().then(ib => {
+      if (!kState || kState.code !== code) return;
+      kState.indexBars = ib;
+      kState.indexState = 'ok';
+      buildIndexSeries();
+      drawKline();
+    }, () => {
+      if (!kState || kState.code !== code) return;
+      kState.indexState = 'err';
+      kState.indexErr = idxErr || '加载失败';
+      drawKline();
+    });
   }).catch(e => {
     if (!kState || kState.code !== code) return;
     kState.series = null;
@@ -435,6 +573,8 @@ function rebuildSeries() {
   const todayV = lastDay ? lastDay.vol : 0;
   const turnOf = b => (todayT != null && todayV > 0 && b.vol != null) ? todayT * b.vol / todayV : null;
   kState.series = buildSeries(base).map(b => ({ ...b, turn: turnOf(b) }));
+  kState.ind = buildSubIndicators(kState.series);
+  if (kState.indexBars) buildIndexSeries();
   kState.hover = -1;
 }
 function drawKlineButtons() {
@@ -572,6 +712,251 @@ function drawKline() {
     ctx.fillText(last.close.toFixed(2), padL + plotW + 4, yy + 0.5);
   }
   updateKlineInfo(series, start, n, hov);
+  drawSubcharts();
+}
+
+function fmtAxis(v) {
+  const a = Math.abs(v);
+  if (a >= 1000) return v.toFixed(0);
+  if (a >= 100) return v.toFixed(1);
+  if (a >= 1) return v.toFixed(2);
+  return v.toFixed(3);
+}
+function subLine(ctx, arr, y, x, color, width = 1.2) {
+  ctx.beginPath();
+  let started = false;
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (v == null || !isFinite(v)) continue;
+    if (!started) { ctx.moveTo(x(i), y(v)); started = true; } else ctx.lineTo(x(i), y(v));
+  }
+  if (!started) return;
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+}
+function subCrosshair(g) {
+  if (g.hov < 0) return;
+  const { ctx, x, padT, plotH, hov } = g;
+  const xx = Math.round(x(hov)) + 0.5;
+  ctx.strokeStyle = 'rgba(230,237,243,.45)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.moveTo(xx, padT); ctx.lineTo(xx, padT + plotH); ctx.stroke();
+  ctx.setLineDash([]);
+}
+function drawSubcharts() {
+  if (!kState || !kState.series) return;
+  const series = kState.series;
+  const n = Math.min(kState.range, series.length);
+  if (n < 2) return;
+  const start = series.length - n;
+  const vis = series.slice(start);
+  const ind = kState.ind || (kState.ind = buildSubIndicators(series));
+  const hov = (kState.hover >= 0 && kState.hover < n) ? kState.hover : -1;
+  const iShow = hov >= 0 ? hov : n - 1;
+  for (const s of KLINE_SUBS) {
+    if (!kSubPrefs[s.id]) continue;
+    const wrap = $('sub-' + s.id);
+    if (wrap && wrap.style.display === 'none') continue;
+    const cv = $('sub-' + s.id + '-cv');
+    if (!cv) continue;
+    const W = cv.clientWidth || 320, H = s.h;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const padL = 4, padR = 48, padT = 4, padB = 4;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const step = plotW / n;
+    const x = i => padL + (i + 0.5) * step;
+    const cw = Math.max(1, Math.min(step * 0.68, 10));
+    const g = { ctx, W, H, padL, padR, padT, padB, plotW, plotH, step, x, cw, n, start, vis, ind, hov, iShow };
+    ctx.font = '10px -apple-system,sans-serif';
+    if (s.id === 'index') drawSubIndex(g);
+    else if (s.id === 'kdj') drawSubKdj(g);
+    else if (s.id === 'macd') drawSubMacd(g);
+    else if (s.id === 'boll') drawSubBoll(g);
+    else if (s.id === 'needle') drawSubNeedle(g);
+    else if (s.id === 'brick') drawSubBrick(g);
+  }
+}
+function drawSubIndex(g) {
+  const { ctx, padL, plotW, padT, plotH, n, start, iShow, x, step, H } = g;
+  const GRID = 'rgba(139,148,158,.16)', MUTED = '#8b949e';
+  const vEl = $('sub-index-v');
+  if (kState.indexState === 'loading') {
+    if (vEl) vEl.textContent = '加载中…';
+    ctx.fillStyle = MUTED; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('上证指数加载中…', padL + plotW / 2, H / 2);
+    return;
+  }
+  const all = kState.indexSeries || [];
+  const vals = all.slice(start, start + n);
+  const avail = vals.filter(b => b && isFinite(b.open) && isFinite(b.high) && isFinite(b.low) && isFinite(b.close));
+  if (kState.indexState === 'err' || !avail.length) {
+    if (vEl) vEl.textContent = '加载失败';
+    ctx.fillStyle = MUTED; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('上证指数数据暂不可用', padL + plotW / 2, H / 2);
+    return;
+  }
+  let lo = Math.min(...avail.map(b => b.low)), hi = Math.max(...avail.map(b => b.high));
+  const pad = (hi - lo) * 0.08 || Math.abs(hi) * 0.005 || 1;
+  lo -= pad; hi += pad;
+  const y = p => padT + (hi - p) / (hi - lo) * plotH;
+  ctx.strokeStyle = GRID; ctx.lineWidth = 1;
+  for (const p of [hi, (hi + lo) / 2, lo]) { const yy = Math.round(y(p)) + 0.5; ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + plotW, yy); ctx.stroke(); }
+  // 上证指数 K线（蜡烛图）：与个股 K 线同一日期轴
+  const cwI = Math.max(1, Math.min(step * 0.68, 8));
+  for (let i = 0; i < n; i++) {
+    const b = vals[i]; if (!b) continue;
+    const up = b.close >= b.open, col = up ? '#ef4444' : '#22c55e';
+    const xi = Math.round(x(i)) + 0.5;
+    ctx.strokeStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(xi, y(b.high)); ctx.lineTo(xi, y(b.low)); ctx.stroke();
+    const yo = y(b.open), yc = y(b.close);
+    ctx.fillStyle = col;
+    ctx.fillRect(Math.round(xi - cwI / 2), Math.min(yo, yc), Math.max(1, Math.round(cwI)), Math.max(1, Math.abs(yc - yo)));
+  }
+  ctx.fillStyle = MUTED; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '9px -apple-system,sans-serif';
+  ctx.fillText(fmtAxis(hi), padL + plotW + 4, padT + 5);
+  ctx.fillText(fmtAxis(lo), padL + plotW + 4, padT + plotH - 5);
+  subCrosshair(g);
+  let i = iShow;
+  while (i > 0 && !vals[i]) i--;
+  const b = vals[i];
+  if (b) {
+    let prevBar = i > 0 ? vals[i - 1] : null;
+    if (!prevBar && start + i > 0) prevBar = all[start + i - 1];
+    const prev = prevBar && prevBar.close;
+    const pct = prev ? (b.close / prev - 1) * 100 : null;
+    const col = pct == null ? 'var(--muted)' : pct >= 0 ? 'var(--red)' : 'var(--green)';
+    if (vEl) vEl.innerHTML = `<b style="color:var(--text)">${b.close.toFixed(2)}</b>${pct != null ? ` <b style="color:${col}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</b>` : ''}`;
+  } else if (vEl) vEl.textContent = '--';
+}
+function drawSubKdj(g) {
+  const { ctx, padL, plotW, padT, plotH, n, start, x, iShow } = g;
+  const GRID = 'rgba(139,148,158,.16)';
+  const K = g.ind.kdj.K.slice(start, start + n), D = g.ind.kdj.D.slice(start, start + n), J = g.ind.kdj.J.slice(start, start + n);
+  let lo = Math.min(...K, ...D, ...J, 0), hi = Math.max(...K, ...D, ...J, 100);
+  const pad = (hi - lo) * 0.05 || 1; lo -= pad; hi += pad;
+  const y = p => padT + (hi - p) / (hi - lo) * plotH;
+  ctx.setLineDash([3, 3]); ctx.strokeStyle = GRID; ctx.lineWidth = 1;
+  for (const lv of [20, 80]) { const yy = Math.round(y(lv)) + 0.5; ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + plotW, yy); ctx.stroke(); }
+  ctx.setLineDash([]);
+  subLine(ctx, K, y, x, '#e6edf3'); subLine(ctx, D, y, x, '#f59e0b'); subLine(ctx, J, y, x, '#a855f7');
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '9px -apple-system,sans-serif';
+  ctx.fillText('80', padL + plotW + 4, y(80)); ctx.fillText('20', padL + plotW + 4, y(20));
+  subCrosshair(g);
+  const vEl = $('sub-kdj-v');
+  if (vEl) vEl.innerHTML = `<span style="color:#e6edf3">K ${K[iShow].toFixed(1)}</span> <span style="color:#f59e0b">D ${D[iShow].toFixed(1)}</span> <span style="color:#a855f7">J ${J[iShow].toFixed(1)}</span>`;
+}
+function drawSubMacd(g) {
+  const { ctx, padL, plotW, padT, plotH, n, start, x, cw, iShow } = g;
+  const m = g.ind.macd;
+  const dif = m.dif.slice(start, start + n), dea = m.dea.slice(start, start + n), hist = m.hist.slice(start, start + n);
+  let lo = Math.min(...dif, ...dea, ...hist, 0), hi = Math.max(...dif, ...dea, ...hist, 0);
+  const pad = (hi - lo) * 0.08 || 0.01; lo -= pad; hi += pad;
+  const y = p => padT + (hi - p) / (hi - lo) * plotH;
+  const y0 = Math.round(y(0)) + 0.5;
+  ctx.strokeStyle = 'rgba(139,148,158,.4)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(padL + plotW, y0); ctx.stroke();
+  for (let i = 0; i < n; i++) {
+    const v = hist[i]; if (v == null) continue;
+    const yy = y(v);
+    ctx.fillStyle = v >= 0 ? 'rgba(239,68,68,.75)' : 'rgba(34,197,94,.75)';
+    ctx.fillRect(Math.round(x(i) - cw / 2), Math.min(y0, yy), Math.max(1, Math.round(cw)), Math.max(1, Math.abs(yy - y0)));
+  }
+  subLine(ctx, dif, y, x, '#e6edf3'); subLine(ctx, dea, y, x, '#f59e0b');
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '9px -apple-system,sans-serif';
+  ctx.fillText('0', padL + plotW + 4, y0);
+  subCrosshair(g);
+  const vEl = $('sub-macd-v');
+  const f3 = v => Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(3);
+  if (vEl) {
+    const hv = hist[iShow];
+    vEl.innerHTML = `<span style="color:#e6edf3">DIF ${f3(dif[iShow])}</span> <span style="color:#f59e0b">DEA ${f3(dea[iShow])}</span> <span style="color:${hv >= 0 ? 'var(--red)' : 'var(--green)'}">柱 ${hv >= 0 ? '+' : ''}${f3(hv)}</span>`;
+  }
+}
+function drawSubBoll(g) {
+  const { ctx, padL, plotW, padT, plotH, n, start, x, vis, iShow } = g;
+  const b = g.ind.boll;
+  const up = b.up.slice(start, start + n), mid = b.mid.slice(start, start + n), low = b.low.slice(start, start + n);
+  const cls = vis.map(v => v.close);
+  const cand = [...up, ...mid, ...low, ...cls].filter(v => v != null && isFinite(v));
+  let lo = Math.min(...cand), hi = Math.max(...cand);
+  const pad = (hi - lo) * 0.05 || Math.abs(hi) * 0.01 || 1; lo -= pad; hi += pad;
+  const y = p => padT + (hi - p) / (hi - lo) * plotH;
+  ctx.strokeStyle = 'rgba(139,148,158,.16)'; ctx.lineWidth = 1;
+  for (const p of [hi, (hi + lo) / 2, lo]) { const yy = Math.round(y(p)) + 0.5; ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + plotW, yy); ctx.stroke(); }
+  let first = -1, last = -1;
+  for (let i = 0; i < n; i++) { if (up[i] != null && low[i] != null) { if (first < 0) first = i; last = i; } }
+  if (first >= 0) {
+    ctx.beginPath();
+    for (let i = first; i <= last; i++) { if (up[i] == null) continue; const yy = y(up[i]); if (i === first) ctx.moveTo(x(i), yy); else ctx.lineTo(x(i), yy); }
+    for (let i = last; i >= first; i--) { if (low[i] == null) continue; ctx.lineTo(x(i), y(low[i])); }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(79,156,249,.08)'; ctx.fill();
+  }
+  subLine(ctx, up, y, x, '#ef4444', 1.1);
+  subLine(ctx, mid, y, x, '#f59e0b', 1.2);
+  subLine(ctx, low, y, x, '#22c55e', 1.1);
+  subLine(ctx, cls, y, x, '#e6edf3', 1.2);
+  subCrosshair(g);
+  const vEl = $('sub-boll-v');
+  if (vEl) {
+    const i = iShow;
+    if (mid[i] != null) vEl.innerHTML = `<span style="color:#ef4444">上 ${up[i].toFixed(2)}</span> <span style="color:#f59e0b">中 ${mid[i].toFixed(2)}</span> <span style="color:#22c55e">下 ${low[i].toFixed(2)}</span> <span style="color:#e6edf3">收 ${cls[i].toFixed(2)}</span>`;
+    else vEl.textContent = '数据不足（需20根K线）';
+  }
+}
+function drawSubNeedle(g) {
+  const { ctx, padL, plotW, padT, plotH, n, start, x, iShow } = g;
+  const sh = g.ind.wash.short.slice(start, start + n), lg = g.ind.wash.long_.slice(start, start + n);
+  const y = p => padT + (100 - p) / 100 * plotH;
+  ctx.setLineDash([3, 3]); ctx.strokeStyle = 'rgba(139,148,158,.16)'; ctx.lineWidth = 1;
+  for (const lv of [20, 80]) { const yy = Math.round(y(lv)) + 0.5; ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + plotW, yy); ctx.stroke(); }
+  ctx.setLineDash([]);
+  subLine(ctx, sh, y, x, '#e6edf3', 1.3);
+  subLine(ctx, lg, y, x, '#ef4444', 1.3);
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '9px -apple-system,sans-serif';
+  ctx.fillText('80', padL + plotW + 4, y(80)); ctx.fillText('20', padL + plotW + 4, y(20));
+  subCrosshair(g);
+  const vEl = $('sub-needle-v');
+  if (vEl) vEl.innerHTML = `<span style="color:#e6edf3">散户线 ${sh[iShow].toFixed(1)}</span> <span style="color:#ef4444">机构线 ${lg[iShow].toFixed(1)}</span>`;
+}
+function drawSubBrick(g) {
+  const { ctx, padL, plotW, padT, plotH, n, start, x, cw, iShow } = g;
+  const full = g.ind.brick;
+  const bs = full.slice(start, start + n);
+  const maxRaw = Math.max(...bs, 0);
+  const hi = maxRaw > 0 ? maxRaw * 1.12 : 1;
+  const y = v => padT + (1 - v / hi) * plotH;
+  const base = padT + plotH;
+  ctx.strokeStyle = 'rgba(139,148,158,.16)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, Math.round(base) + 0.5); ctx.lineTo(padL + plotW, Math.round(base) + 0.5); ctx.stroke();
+  for (let i = 0; i < n; i++) {
+    const gi = start + i, v = bs[i], prev = gi > 0 ? full[gi - 1] : v;
+    const red = v > prev, yy = y(v);
+    ctx.fillStyle = red ? 'rgba(239,68,68,.8)' : 'rgba(34,197,94,.8)';
+    ctx.fillRect(Math.round(x(i) - cw / 2), yy, Math.max(1, Math.round(cw)), Math.max(1, base - yy));
+  }
+  const fB = v => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '9px -apple-system,sans-serif';
+  ctx.fillText(maxRaw > 0 ? fB(maxRaw) : '0', padL + plotW + 4, padT + 5);
+  ctx.fillText('0', padL + plotW + 4, base - 5);
+  subCrosshair(g);
+  const vEl = $('sub-brick-v');
+  if (vEl) {
+    const i = iShow, gi = start + i;
+    const v = bs[i], prev = gi > 0 ? full[gi - 1] : v;
+    const red = v > prev;
+    let txt = `<span style="color:${red ? 'var(--red)' : 'var(--green)'}">${red ? '红砖' : '绿砖'}</span> ${fB(v)}`;
+    if (gi >= 2) {
+      const p1 = full[gi - 1], p2 = full[gi - 2];
+      const isRed = v > p1, wasRed = p1 > p2;
+      const rise = Math.abs(v - p1), fall = Math.abs(p1 - p2);
+      if (isRed && !wasRed) txt += fall > 0 && rise >= (2 / 3) * fall ? ` <b style="color:var(--yellow)">⚡绿转强红</b>` : ` <span style="color:var(--yellow)">绿转红(弱)</span>`;
+    }
+    vEl.innerHTML = txt;
+  }
 }
 
 function klinePointer(e) {
@@ -586,13 +971,15 @@ function klinePointer(e) {
 }
 function klineLeave() { if (kState && kState.hover !== -1) { kState.hover = -1; drawKline(); } }
 function bindKlineEvents() {
-  const cv = $('kline-canvas');
-  if (!cv || cv._kbound) return;
-  cv._kbound = true;
-  cv.addEventListener('pointerdown', e => { klinePointer(e); });
-  cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons || e.pressure > 0) klinePointer(e); });
-  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') klineLeave(); });
-  cv.addEventListener('pointercancel', klineLeave);
+  const cvs = [$('kline-canvas'), ...document.querySelectorAll('.k-sub-cv')];
+  for (const cv of cvs) {
+    if (!cv || cv._kbound) continue;
+    cv._kbound = true;
+    cv.addEventListener('pointerdown', e => { klinePointer(e); });
+    cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || e.buttons || e.pressure > 0) klinePointer(e); });
+    cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') klineLeave(); });
+    cv.addEventListener('pointercancel', klineLeave);
+  }
 }
 window.addEventListener('resize', () => { if (kState && $('detail-sheet').classList.contains('open')) drawKline(); });
 
@@ -880,6 +1267,11 @@ function openDetail(code) {
       <div id="kline-info" class="k-info">K线加载中…</div>
       <canvas id="kline-canvas" style="width:100%;height:300px;display:block;touch-action:pan-y"></canvas>
       <div id="kline-err" style="display:none;text-align:center;padding:8px 0"><button class="btn btn-ghost btn-sm" onclick="initKline('${r.c}')">重新加载K线</button></div>
+      <div id="kline-sub-bar" class="k-sub-bar"></div>
+      <div id="kline-subs">${KLINE_SUBS.map(s => `<div class="k-sub" id="sub-${s.id}">
+        <div class="k-sub-h"><b>${s.name}</b><span class="k-sub-v" id="sub-${s.id}-v">--</span><button class="k-sub-hide" onclick="toggleKSub('${s.id}',false)" title="隐藏此副图">隐藏</button></div>
+        <canvas class="k-sub-cv" id="sub-${s.id}-cv" style="width:100%;height:${s.h}px;touch-action:pan-y"></canvas>
+      </div>`).join('')}</div>
       <div id="kline-ctrl" class="k-ctrl"></div>
     </div>
     <div class="card" style="margin:0 0 12px">
