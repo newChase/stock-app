@@ -552,13 +552,11 @@ function scoreStock(dk, wk, meta){
   // --- B3 score ---
   let b3=0, b3reasons=[];
   if(isYang&&chgPct>=0&&chgPct<3){b3+=25;b3reasons.push({t:'B3小阳线('+chgPct.toFixed(1)+'%)',v:+25});}
-  if(chgPct>=1.8&&chgPct<3){b3-=5;b3reasons.push({t:'小阳线偏大(1.8~3%，回测偏弱)',v:-5});}
   if(volRatio<0.8){b3+=20;b3reasons.push({t:'B3缩量('+volRatio.toFixed(1)+'x)',v:+20});}
   else{b3-=10;b3reasons.push({t:'B3未缩量('+volRatio.toFixed(1)+'x)',v:-10});}
   if(whiteAboveYellow){b3+=20;b3reasons.push({t:'白线>黄线',v:+20});}
   if(b2Final>=50){b3+=20;b3reasons.push({t:'B2先行有效',v:+20});}
   if(latestJ<55&&latestJ>13){b3+=15;b3reasons.push({t:'J值回归('+latestJ.toFixed(1)+')',v:+15});}
-  if(latestJ>=0&&latestJ<10){b3-=5;b3reasons.push({t:'J值0~10偏低（回测偏弱）',v:-5});}
   if(weekPos==='白线之上'){b3+=10;b3reasons.push({t:'周线白线之上',v:+10});}
   else if(weekPos==='黄线之上'){b3+=5;}
   let b3Final=Math.max(0,Math.min(100,b3));
