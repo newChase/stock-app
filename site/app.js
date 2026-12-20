@@ -1894,9 +1894,23 @@ function genBadgeText() {
 async function loadData() {
   renderSeg(); renderPick();
   try {
-    const res = await fetch('data.json?t=' + Date.now(), { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    DATA = await res.json();
+    let DATA_JSON = null, lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await fetch('data.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        DATA_JSON = await res.json();
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (attempt < 3) {
+          $('pick-list').innerHTML = `<div class="empty">加载评分数据失败（${esc(e.message || e)}）<br>网络不稳定，正在自动重试（${attempt + 1}/3）…</div>`;
+          await new Promise(r => setTimeout(r, 1200 * attempt));
+        }
+      }
+    }
+    if (!DATA_JSON) throw lastErr;
+    DATA = DATA_JSON;
     // 兼容旧数据（旧 data.json 只有 5 个策略，等待下一轮扫描补齐第 6 个）
     if (Array.isArray(DATA.stocks)) DATA.stocks.forEach(r => { r.s = Array.isArray(r.s) ? r.s.slice() : []; while (r.s.length < KEYS.length) r.s.push(0); });
     $('date-badge').textContent = genBadgeText();
@@ -1908,7 +1922,7 @@ async function loadData() {
     if ($('page-holdings').classList.contains('active')) renderHoldings();
   } catch (e) {
     const scorerOk = typeof turnoverRisk === 'function' && typeof scoreStock === 'function';
-    $('pick-list').innerHTML = `<div class="empty">${scorerOk ? `加载评分数据失败（${esc(e.message)}）<br>请确认 data.json 已随页面一起发布` : '评分脚本没有加载成功（可能是网络中断）<br>请点击下方按钮重新加载'}<div style="margin-top:10px"><button class="btn btn-primary btn-sm" onclick="location.reload()">重新加载</button></div></div>`;
+    $('pick-list').innerHTML = `<div class="empty">${scorerOk ? `加载评分数据失败（${esc(e.message || e)}）<br>网络不稳定或下载中断，请点下方重新加载` : '评分脚本没有加载成功（可能是网络中断）<br>请点击下方按钮重新加载'}<div style="margin-top:10px"><button class="btn btn-primary btn-sm" onclick="location.reload()">重新加载</button></div></div>`;
     $('stat').textContent = '';
   }
 }
