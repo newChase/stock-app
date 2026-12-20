@@ -401,8 +401,56 @@ document.getElementById('strat-tabs').innerHTML = [
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
-<script src="scorer.js?v=26"></script>
-<script src="templates-builtin.js?v=26"></script>
-<script src="app.js?v=26"></script>
+<div id="boot-err" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg);color:var(--text);padding:48px 24px;text-align:center;line-height:1.8">
+  <div style="font-size:16px;font-weight:600">页面脚本加载失败</div>
+  <div id="boot-err-msg" style="color:var(--muted);font-size:13px;margin-top:6px"></div>
+  <button class="btn btn-primary" style="margin-top:16px" onclick="location.reload()">重新加载</button>
+</div>
+<script>
+(function () {
+  var V = '27';
+  var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
+  function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
+  // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
+  function load(src, tries, check) {
+    return new Promise(function (resolve) {
+      var n = 0;
+      function attempt() {
+        var s = document.createElement('script'), done = false;
+        var timer = setTimeout(function () { finish(false); }, 8000);
+        function finish(ok) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (ok) resolve(true);
+          else { s.remove(); retry(); }
+        }
+        s.onload = function () {
+          if (done) return;
+          if (!check || check()) finish(true);
+          else finish(false);
+        };
+        s.onerror = function () { finish(false); };
+        s.src = src + (n ? ('&r=' + Date.now()) : '');
+        document.body.appendChild(s);
+      }
+      function retry() {
+        if (check && check()) { resolve(true); return; }
+        if (++n <= tries) setTimeout(attempt, 300 * n);
+        else resolve(false);
+      }
+      attempt();
+    });
+  }
+  load('scorer.js?v=' + V, 2, function () { return typeof turnoverRisk === 'function' && typeof scoreStock === 'function'; }).then(function (ok) {
+    if (!ok) { bootFail('评分引擎 scorer.js 加载失败，请检查网络后重试'); return null; }
+    return load('templates-builtin.js?v=' + V, 1).then(function () {
+      return load('app.js?v=' + V, 2, function () { return typeof loadData === 'function'; });
+    });
+  }).then(function (ok) {
+    if (ok === false) bootFail('主程序 app.js 加载失败，请检查网络后重试');
+  });
+})();
+</script>
 </body>
 </html>

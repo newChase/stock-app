@@ -1907,7 +1907,8 @@ async function loadData() {
     if ($('page-watch').classList.contains('active')) renderWatch();
     if ($('page-holdings').classList.contains('active')) renderHoldings();
   } catch (e) {
-    $('pick-list').innerHTML = `<div class="empty">加载评分数据失败（${esc(e.message)}）<br>请确认 data.json 已随页面一起发布</div>`;
+    const scorerOk = typeof turnoverRisk === 'function' && typeof scoreStock === 'function';
+    $('pick-list').innerHTML = `<div class="empty">${scorerOk ? `加载评分数据失败（${esc(e.message)}）<br>请确认 data.json 已随页面一起发布` : '评分脚本没有加载成功（可能是网络中断）<br>请点击下方按钮重新加载'}<div style="margin-top:10px"><button class="btn btn-primary btn-sm" onclick="location.reload()">重新加载</button></div></div>`;
     $('stat').textContent = '';
   }
 }
