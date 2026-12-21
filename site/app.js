@@ -52,6 +52,7 @@ function navTo(page, el) {
   if (page === 'search') doSearch();
   if (page === 'review') renderReview();
   if (page === 'holdings') { renderHoldings(); maybeAutoSyncHoldings(); }
+  if (page === 'flow') renderFlow();
   if (page === 'watch') renderWatch();
 }
 
@@ -1876,6 +1877,95 @@ function renderReview() {
   </div>` : '';
   const badPct = Math.abs(thr.bad);
   box.innerHTML = amvCardHtml() + statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch) + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad);
+}
+
+// ===== 资金流向（概念/行业板块资金流） =====
+let FF = null, ffLoading = null;
+let ffMode = 'concept', ffSort = 'main', ffDir = 1, ffLimit = 30;
+const FF_SORTS = [['main', '今日主力', '今日主力'], ['d5', '5日主力', '5日'], ['d10', '10日主力', '10日'], ['pct', '涨跌幅', '涨跌幅']];
+function loadFundflow() {
+  if (FF || ffLoading) return ffLoading;
+  ffLoading = fetch('fundflow.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => { FF = j; })
+    .catch(e => { FF = { error: e.message || String(e) }; })
+    .finally(() => { ffLoading = null; if ($('page-flow') && $('page-flow').classList.contains('active')) renderFlow(); });
+  return ffLoading;
+}
+function setFlowMode(m) { ffMode = m; ffLimit = 30; renderFlow(); }
+function setFlowSort(s) { ffSort = s; ffLimit = 30; renderFlow(); }
+function setFlowDir(d) { ffDir = d; ffLimit = 30; renderFlow(); }
+function showMoreFlow() { ffLimit += 30; renderFlow(); }
+function ffFmt(v) { return v == null ? '—' : (v > 0 ? '+' : '') + (+v).toFixed(2) + '亿'; }
+function ffPct(v) { return v == null ? '—' : (v > 0 ? '+' : '') + (+v).toFixed(2) + '%'; }
+function ffCls(v) { return v == null || v === 0 ? 'ff-flat' : v > 0 ? 'ff-up' : 'ff-down'; }
+function renderFlow() {
+  const seg = $('flow-seg'), ctrl = $('flow-ctrl'), box = $('flow-content'), badge = $('flow-badge');
+  if (!seg || !box) return;
+  seg.innerHTML = [['concept', '概念资金'], ['industry', '行业资金']].map(([k, t]) => `<button class="btn btn-sm ${ffMode === k ? 'btn-primary' : 'btn-ghost'}" onclick="setFlowMode('${k}')">${t}</button>`).join('');
+  ctrl.innerHTML = FF_SORTS.map(([k, , short]) => `<span class="kbtn ${ffSort === k ? 'on' : ''}" onclick="setFlowSort('${k}')">${short || k}</span>`).join('') +
+    '<span style="width:4px"></span>' +
+    `<span class="kbtn ${ffDir === 1 ? 'on' : ''}" onclick="setFlowDir(1)">${ffSort === 'pct' ? '涨幅榜' : '流入榜'}</span>` +
+    `<span class="kbtn ${ffDir === -1 ? 'on' : ''}" onclick="setFlowDir(-1)">${ffSort === 'pct' ? '跌幅榜' : '流出榜'}</span>`;
+  if (badge) { badge.style.display = FF && FF.date ? '' : 'none'; badge.textContent = FF && FF.date ? `${String(FF.date).slice(5)} ${FF.time || ''}` : ''; }
+  if (!FF) {
+    box.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">加载资金流向…</div></div>`;
+    loadFundflow(); return;
+  }
+  if (FF.error) {
+    box.innerHTML = `<div class="empty">加载资金流向失败（${esc(FF.error)}）<br><span style="font-size:12px">请检查网络后重试</span><div style="margin-top:10px"><button class="btn btn-primary btn-sm" onclick="FF=null;ffLoading=null;renderFlow()">重新加载</button></div></div>`;
+    return;
+  }
+  const all = (ffMode === 'concept' ? FF.concept : FF.industry) || [];
+  const modeName = ffMode === 'concept' ? '概念' : '行业';
+  if (!all.length) { box.innerHTML = `<div class="empty">暂无${modeName}资金数据</div>`; return; }
+  const key = ffSort;
+  const sorted = [...all].sort((a, b) => {
+    const av = a[key], bv = b[key];
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    return (bv - av) * ffDir || ((b.main || 0) - (a.main || 0)) * ffDir;
+  });
+  const list = sorted.slice(0, ffLimit);
+  const upN = all.filter(r => (r.pct || 0) > 0).length, dnN = all.filter(r => (r.pct || 0) < 0).length;
+  const inN = all.filter(r => (r.main || 0) > 0).length, outN = all.filter(r => (r.main || 0) < 0).length;
+  const byMain = all.filter(r => r.main != null).sort((a, b) => b.main - a.main);
+  const topHtml = (title, arr, cls) => `<div><div class="ff-top-h ${cls}">${title}</div>${arr.map(r => `<div class="ff-top-row"><span>${esc(r.n)}</span><b class="${ffCls(r.main)}">${ffFmt(r.main)}</b></div>`).join('')}</div>`;
+  const sumHtml = `<div class="card ff-card">
+    <h3>${modeName}资金 · 今日概览 <span class="ff-ts">${esc(FF.date || '')} ${esc(FF.time || '')}</span></h3>
+    <div class="ff-sum">
+      <div><b class="ff-up">${upN}</b><span>上涨板块</span></div>
+      <div><b class="ff-down">${dnN}</b><span>下跌板块</span></div>
+      <div><b class="ff-up">${inN}</b><span>主力净流入</span></div>
+      <div><b class="ff-down">${outN}</b><span>主力净流出</span></div>
+    </div>
+    <div class="ff-top2">${topHtml('主力净流入前三', byMain.slice(0, 3), 'ff-up')}${topHtml('主力净流出前三', byMain.slice(-3).reverse(), 'ff-down')}</div>
+  </div>`;
+  const sortLabel = (FF_SORTS.find(x => x[0] === ffSort) || ['', ''])[1];
+  const dirLabel = ffDir === 1 ? (ffSort === 'pct' ? '涨幅榜' : '流入榜') : (ffSort === 'pct' ? '跌幅榜' : '流出榜');
+  const rowsHtml = list.map((r, idx) => {
+    const bigVal = ffSort === 'pct' ? ffPct(r.pct) : ffFmt(r[key]);
+    let chip = '';
+    if (r.main != null && r.d5 != null && r.d10 != null) {
+      if (r.main > 0 && r.d5 > 0 && r.d10 > 0) chip = '<span class="ff-chip in">持续流入</span>';
+      else if (r.main < 0 && r.d5 < 0 && r.d10 < 0) chip = '<span class="ff-chip out">持续流出</span>';
+    }
+    const leadTxt = r.lead ? ` · <span class="ff-nowrap">流入最大股 ${esc(r.lead)}${r.leadC ? ' ' + esc(r.leadC) : ''}</span>` : '';
+    return `<div class="ff-row">
+      <div class="ff-rank">${idx + 1}</div>
+      <div class="ff-info">
+        <div class="ff-name-line"><span class="ff-name">${esc(r.n)}</span><span class="ff-pct ${ffCls(r.pct)}">${ffPct(r.pct)}</span>${chip}</div>
+        <div class="ff-meta"><span class="ff-seg">主力占比 ${r.mainPct == null ? '—' : ffPct(r.mainPct)}</span> · <span class="ff-seg">超大单 <b class="${ffCls(r.super)}">${ffFmt(r.super)}</b></span> · <span class="ff-seg">大单 <b class="${ffCls(r.big)}">${ffFmt(r.big)}</b></span> · <span class="ff-seg">中单 <b class="${ffCls(r.mid)}">${ffFmt(r.mid)}</b></span> · <span class="ff-seg">小单 <b class="${ffCls(r.small)}">${ffFmt(r.small)}</b></span></div>
+        <div class="ff-meta"><span class="ff-seg">今日主力 <b class="${ffCls(r.main)}">${ffFmt(r.main)}</b></span> · <span class="ff-seg">5日 <b class="${ffCls(r.d5)}">${ffFmt(r.d5)}</b>${r.d5Pct == null ? '' : `(${ffPct(r.d5Pct)})`}</span> · <span class="ff-seg">10日 <b class="${ffCls(r.d10)}">${ffFmt(r.d10)}</b>${r.d10Pct == null ? '' : `(${ffPct(r.d10Pct)})`}</span></div>
+        <div class="ff-meta"><span class="ff-seg">上涨 ${r.up == null ? '—' : r.up} / 下跌 ${r.down == null ? '—' : r.down}${r.flat ? ` / 平 ${r.flat}` : ''}</span>${leadTxt}</div>
+      </div>
+      <div class="ff-big ${ffCls(r[key])}">${bigVal}</div>
+    </div>`;
+  }).join('');
+  const moreHtml = sorted.length > ffLimit ? `<button class="btn btn-ghost more" onclick="showMoreFlow()">展开更多（还有 ${sorted.length - ffLimit} 个）</button>` : '';
+  const foot = `<div class="ff-foot">按「${sortLabel}」${dirLabel}排序，共 ${sorted.length} 个${modeName}板块；金额单位亿元，红色为流入/上涨、绿色为流出/下跌。数据来源：${esc(FF.source || '东方财富')}板块资金流（${esc(FF.date || '')} ${esc(FF.time || '')}），随交易日自动更新，仅作参考。${ffMode === 'concept' ? '已过滤指数成分、融资融券、基金/机构重仓、财务预告、地域等非题材标签。' : '行业含一/二/三级板块，同名分级已去重。'}</div>`;
+  box.innerHTML = sumHtml + rowsHtml + moreHtml + foot;
 }
 
 // ===== 加载数据 =====

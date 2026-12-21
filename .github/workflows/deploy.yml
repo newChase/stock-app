@@ -38,13 +38,17 @@ jobs:
         run: node scripts/scan.mjs
       - name: 检查结果非空
         run: node -e "const d=require('./site/data.json'); if(!d.total||d.total<3000) { console.error('扫描结果异常', d.total); process.exit(1) }"
+      - name: 拉取概念/行业资金流
+        continue-on-error: true
+        run: node scripts/fundflow.mjs
       - name: 提交复盘记录
         run: |
-          if [ -f site/review.json ] || [ -f site/amv.json ]; then
+          if [ -f site/review.json ] || [ -f site/amv.json ] || [ -f site/fundflow.json ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             [ -f site/review.json ] && git add site/review.json
             [ -f site/amv.json ] && git add site/amv.json
+            [ -f site/fundflow.json ] && git add site/fundflow.json
             if git diff --cached --quiet; then
               echo "复盘记录无变化"
             else
@@ -55,6 +59,7 @@ jobs:
                 git rebase --abort 2>/dev/null || true
                 git checkout HEAD -- site/review.json 2>/dev/null || true
                 git checkout HEAD -- site/amv.json 2>/dev/null || true
+                git checkout HEAD -- site/fundflow.json 2>/dev/null || true
                 echo "远端有新提交导致合并冲突，本次跳过提交（不阻塞发布）"
               fi
             fi
