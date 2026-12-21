@@ -169,7 +169,7 @@
 
 - 底部导航新增「资金」页：概念资金 / 行业资金两个视角，展示当日主力净流入、主力净占比、超大单/大单/中单/小单、今日/5日/10日主力净额与净占比、涨跌家数、领涨股/领跌股；支持按 今日主力 / 5日主力 / 10日主力 / 涨跌幅 排序，以及流入榜 / 流出榜（涨幅榜 / 跌幅榜）切换；默认展示前 30 个、可展开更多；顶部卡片汇总上涨/下跌板块数、主力净流入/净流出板块数及前三名。
 - 数据：`scripts/fundflow.mjs` 拉取东方财富板块资金流接口（`push2.eastmoney.com`；脚本强制 `ipv4first`，避免本机 IPv6 连接被重置；每页 100 条、页间 1.2~1.7 秒串行、多域名轮换重试，避免请求过快被限流），写入 `site/fundflow.json`（概念约 411 个、行业约 455 个，约 290KB）。概念已过滤融资融券/指数成分/基金机构重仓/财务预告/地域等非题材标签；行业保留一/二/三级板块并按同名去重（优先无后缀，其次Ⅱ/Ⅲ）。
-- 自动更新：实测 GitHub Actions 服务器访问东方财富 push2 接口会被直接断开（连接被重置，境外/机房 IP 被拒），因此扫描工作流不再拉取资金流；改由本机 Windows 计划任务 `CCStockFundflow` 在工作日 16:00 运行 `node scripts/publish-fundflow.mjs`（拉取 `fundflow.json` → 提交推送 → 触发线上部署工作流；漏过时间会在开机后补跑）。数据时间取东方财富板块资金流时间戳（北京时间，如 `12-21 15:39`）；页面打开「资金」页时才加载该 JSON。也可随时手动运行 `node scripts\publish-fundflow.mjs`（只抓取不发布：`node scripts\fundflow.mjs`）。
+- 自动更新：实测 GitHub Actions 服务器访问东方财富 push2 接口会被直接断开（境外/机房 IP 被拒），因此扫描工作流不拉取资金流。改由本机更新：运行 `update-fundflow.cmd` 或 `node scripts\publish-fundflow.mjs`（拉取 `fundflow.json` → 提交推送 → 触发线上部署工作流）；也可用 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-fundflow-task.ps1` 注册工作日 16:00 的计划任务 `CCStockFundflow`（漏过时间会在开机后补跑）。数据时间取东方财富板块资金流时间戳（北京时间，如 `12-21 15:39`）；页面打开「资金」页时才加载该 JSON。只抓取不发布：`node scripts\fundflow.mjs`。
 - 交易教训：`site/lessons.json` 新增 2026-12-21 两条（新乳业 002946：想博 20 日线反弹前没看昨天放量、J 未到负值、股价已在白线下方；中国广核 003816：前天放量形态丑仍借 60 日线抄底，应等 J 到负值且不再放量下跌再买），复盘页「经验教训」会展示。
 
 ## 实时扫描全市场（选股页按钮）
