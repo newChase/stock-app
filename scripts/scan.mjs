@@ -173,6 +173,7 @@ for (const r of results) {
   }
   // 可交易性字段：a=今日成交额(亿元,估算)  l=上市交易日数  zt=今日涨停封板/一字板
   const kb = r.dk[r.dk.length - 1], kp = r.dk[r.dk.length - 2];
+  row.o = r1(kb.open);   // 今日开盘价（用于判断放量大阴线实体跌幅）
   const chgT = (kb.close - kp.close) / kp.close * 100;
   const limPct = /ST/i.test(r.name) ? 5 : /^(30|68)/.test(r.code) ? 20 : 10;
   row.a = r1(kb.vol * 100 * kb.close / 1e8);

@@ -1,13 +1,16 @@
 // ===== 状态 =====
 const KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
 const WEEK_TXT = ['黄线之下', '黄线之上', '白线之上', '数据不足'];
-const DIVE_VOL = 1.5;            // 放量下跌：今日量 ≥ 前20日均量 1.5 倍
+const DIVE_VOL = 1.5;            // 放量：今日量 ≥ 前20日均量 1.5 倍
+const BIG_BEAR_BODY = -3;        // 放量大阴线：阴线实体跌幅 ≥3% 且放量
 function diveInfo(r) {
   const jNeg = r.j != null && r.j < 0;
   const gNeg = r.g != null && r.g < 0;
-  const bigDrop = r.g != null && r.g <= -3;
-  const heavyFall = jNeg && gNeg && r.v != null && r.v >= DIVE_VOL;
-  return { jNeg, gNeg, bigDrop, heavyFall, fail: bigDrop || heavyFall };
+  const heavy = r.v != null && r.v >= DIVE_VOL;
+  const bodyPct = (r.o != null && r.o > 0) ? (r.p / r.o - 1) * 100 : null;
+  const bigBear = heavy && (bodyPct != null ? bodyPct <= BIG_BEAR_BODY : (r.g != null && r.g <= BIG_BEAR_BODY));
+  const heavyFall = jNeg && gNeg && heavy;
+  return { jNeg, gNeg, heavy, bodyPct, bigBear, heavyFall, fail: heavyFall || bigBear };
 }
 let DATA = null;                 // data.json 全市场评分结果
 let curStrat = -1;               // -1 = 综合最高分，0..5 = 指定策略
@@ -185,10 +188,10 @@ function discTags(r) {
   const out = [];
   const bo = r.s && r.s[5] >= 80;   // 主线突破：J 值偏高是强势特征，不套用“J≥70 不追高”提示
   const dv = diveInfo(r);
-  if (dv.jNeg) out.push(dv.heavyFall
-    ? `<span class="tag r">J&lt;0 放量下跌</span>`
-    : `<span class="tag y">J&lt;0 超跌区</span>`);
-  if (dv.bigDrop) out.push(`<span class="tag r">当日跌${Math.abs(r.g).toFixed(1)}% 勿接</span>`);
+  if (dv.bigBear) out.push(`<span class="tag r">放量大阴线</span>`);
+  else if (dv.heavyFall) out.push(`<span class="tag r">J&lt;0 放量下跌</span>`);
+  else if (dv.jNeg) out.push(`<span class="tag y">J&lt;0 ${dv.gNeg ? '缩量续跌' : '超跌区'}</span>`);
+  else if (r.g != null && r.g <= -3) out.push(`<span class="tag y">当日跌${Math.abs(r.g).toFixed(1)}% 未放量</span>`);
   if (r.j != null && r.j >= 70 && !bo) out.push(`<span class="tag y">J≥70 不追高</span>`);
   return out.join('');
 }
@@ -210,14 +213,20 @@ function discDetailHtml(r) {
   const rows = [];
   rows.push(row(maxS >= 80 ? 'disc-ok' : maxS >= 60 ? 'disc-warn' : 'disc-bad', '最高分', `${maxS} 分 · ${maxS >= 80 ? '✓ ≥80，重点候选' : maxS >= 60 ? '⚠ 60~80，需额外确认' : '✕ <60，建议放弃'}`));
   const j = r.j, g = r.g, dv = diveInfo(r);
-  const jCls = j == null ? '' : (dv.bigDrop || dv.heavyFall) ? 'disc-bad' : j < 0 ? 'disc-warn' : j <= 40 ? 'disc-ok' : j < 70 ? 'disc-warn' : boBest ? 'disc-warn' : 'disc-bad';
+  const jCls = j == null ? '' : (j < 0 && dv.fail) ? 'disc-bad' : j < 0 ? 'disc-warn' : j <= 40 ? 'disc-ok' : j < 70 ? 'disc-warn' : boBest ? 'disc-warn' : 'disc-bad';
   const jTxt = j == null ? '-' : `${j.toFixed(1)} · ${j < 0
-    ? (dv.heavyFall ? 'J<0 且当日放量下跌，不接飞刀'
-      : dv.gNeg ? 'J<0 超跌区，当日下跌但未放量（不再一律视为未止跌）'
+    ? (dv.bigBear ? 'J<0 且当日放量大阴线，不接飞刀'
+      : dv.heavyFall ? 'J<0 且当日放量下跌，不接飞刀'
+      : dv.gNeg ? 'J<0 超跌区，当日下跌但未放量（不接飞刀只针对放量续跌）'
       : 'J<0 超跌区，当日收涨/止跌可跟踪')
     : j <= 40 ? '0~40 相对较优' : j < 70 ? '40~70 偏高' : boBest ? '≥70 强势突破可接受（主线突破不套用追高过滤）' : '≥70 不追高'}`;
   rows.push(row(jCls, 'KDJ-J', jTxt));
-  rows.push(row(g == null ? '' : g <= -3 ? 'disc-bad' : g < 0 ? 'disc-warn' : 'disc-ok', '当日涨跌', g == null ? '-' : `${g >= 0 ? '+' : ''}${g.toFixed(2)}% · ${g <= -3 ? '跌超3%，勿接飞刀' : g < 0 ? '下跌日，等止跌确认' : '非下跌日'}`));
+  const gCls = g == null ? '' : g <= -3 ? (dv.bigBear ? 'disc-bad' : 'disc-warn') : g < 0 ? 'disc-warn' : 'disc-ok';
+  const gTxt = g == null ? '-' : `${g >= 0 ? '+' : ''}${g.toFixed(2)}% · ${g <= -3
+    ? (dv.bigBear ? `放量大阴线（实体 ${dv.bodyPct != null ? dv.bodyPct.toFixed(1) + '%' : '≤−3%'}，量比 ${r.v != null ? r.v.toFixed(1) + 'x' : '放量'}）`
+      : '当日大跌但未放量（不直接判飞刀）')
+    : g < 0 ? (dv.heavyFall ? '下跌且放量，不接飞刀' : '下跌未放量，观察是否止跌') : '非下跌日'}`;
+  rows.push(row(gCls, '当日涨跌', gTxt));
   rows.push(row(a5 == null ? '' : a5 < 0 ? 'disc-warn' : 'disc-ok', 'AMV 5日', a5 == null ? '加载中…' : `${a5 > 0 ? '+' : ''}${a5.toFixed(2)}% · ${a5 < 0 ? (boBest ? '环境偏弱：主线突破暂停开仓（要求 AMV5日≥0）' : '环境偏弱：新开仓减半，只做最高分≥80') : '环境正常'}`));
   rows.push(`<div class="plan-note">仓位：单只首仓≤3万、单只总仓≤5万、最多2笔；<b>禁止≥3笔摊平补仓</b>。止损：参考交易计划，亏损 -4%~-5% 坚决处理（主线突破按 −6%）；盈利单按趋势持有，目标 8~14 天（主线突破可持有数周~数月），不 1~2 天乱卖。</div>`);
   return `<div class="card" style="margin:0 0 12px">
