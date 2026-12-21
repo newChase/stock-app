@@ -1951,14 +1951,15 @@ function renderFlow() {
       if (r.main > 0 && r.d5 > 0 && r.d10 > 0) chip = '<span class="ff-chip in">持续流入</span>';
       else if (r.main < 0 && r.d5 < 0 && r.d10 < 0) chip = '<span class="ff-chip out">持续流出</span>';
     }
-    const leadTxt = r.lead ? ` · <span class="ff-nowrap">流入最大股 ${esc(r.lead)}${r.leadC ? ' ' + esc(r.leadC) : ''}</span>` : '';
+    const leadTxt = r.lead ? ` · <span class="ff-nowrap">领涨股 ${esc(r.lead)}${r.leadC ? ' ' + esc(r.leadC) : ''}</span>` : '';
+    const weakTxt = r.weak ? ` · <span class="ff-nowrap">领跌股 ${esc(r.weak)}${r.weakC ? ' ' + esc(r.weakC) : ''}</span>` : '';
     return `<div class="ff-row">
       <div class="ff-rank">${idx + 1}</div>
       <div class="ff-info">
         <div class="ff-name-line"><span class="ff-name">${esc(r.n)}</span><span class="ff-pct ${ffCls(r.pct)}">${ffPct(r.pct)}</span>${chip}</div>
         <div class="ff-meta"><span class="ff-seg">主力占比 ${r.mainPct == null ? '—' : ffPct(r.mainPct)}</span> · <span class="ff-seg">超大单 <b class="${ffCls(r.super)}">${ffFmt(r.super)}</b></span> · <span class="ff-seg">大单 <b class="${ffCls(r.big)}">${ffFmt(r.big)}</b></span> · <span class="ff-seg">中单 <b class="${ffCls(r.mid)}">${ffFmt(r.mid)}</b></span> · <span class="ff-seg">小单 <b class="${ffCls(r.small)}">${ffFmt(r.small)}</b></span></div>
         <div class="ff-meta"><span class="ff-seg">今日主力 <b class="${ffCls(r.main)}">${ffFmt(r.main)}</b></span> · <span class="ff-seg">5日 <b class="${ffCls(r.d5)}">${ffFmt(r.d5)}</b>${r.d5Pct == null ? '' : `(${ffPct(r.d5Pct)})`}</span> · <span class="ff-seg">10日 <b class="${ffCls(r.d10)}">${ffFmt(r.d10)}</b>${r.d10Pct == null ? '' : `(${ffPct(r.d10Pct)})`}</span></div>
-        <div class="ff-meta"><span class="ff-seg">上涨 ${r.up == null ? '—' : r.up} / 下跌 ${r.down == null ? '—' : r.down}${r.flat ? ` / 平 ${r.flat}` : ''}</span>${leadTxt}</div>
+        <div class="ff-meta"><span class="ff-seg">上涨 ${r.up == null ? '—' : r.up} / 下跌 ${r.down == null ? '—' : r.down}${r.flat ? ` / 平 ${r.flat}` : ''}</span>${leadTxt}${weakTxt}</div>
       </div>
       <div class="ff-big ${ffCls(r[key])}">${bigVal}</div>
     </div>`;

@@ -15,7 +15,7 @@ const UA = {
   'Accept': 'application/json, text/plain, */*',
   'Accept-Language': 'zh-CN,zh;q=0.9',
 };
-const FIELDS = 'f12,f14,f2,f3,f62,f184,f66,f69,f72,f75,f78,f81,f84,f87,f124,f164,f165,f174,f175,f104,f105,f106,f204,f205';
+const FIELDS = 'f12,f14,f2,f3,f62,f184,f66,f69,f72,f75,f78,f81,f84,f87,f124,f164,f165,f174,f175,f104,f105,f106,f204,f205,f207,f208';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const num = x => { const v = Number(x); return Number.isFinite(v) ? v : null; };
@@ -70,6 +70,7 @@ function normalize(x) {
     d10: yi(x.f174), d10Pct: r2(x.f175),
     up: num(x.f104), down: num(x.f105), flat: num(x.f106),
     lead: x.f204 ? String(x.f204) : null, leadC: x.f205 ? String(x.f205) : null,
+    weak: x.f207 ? String(x.f207) : null, weakC: x.f208 ? String(x.f208) : null,
     t: num(x.f124),
   };
 }
@@ -96,7 +97,7 @@ function dedupeIndustry(list) {
 }
 
 function applyFilters(payload) {
-  const clean = r => { const { leadPct, weak, weakC, weakPct, t, ...rest } = r; return rest; };
+  const clean = r => { const { leadPct, weakPct, t, ...rest } = r; return rest; };
   payload.industry = dedupeIndustry(payload.industry || []).map(clean);
   payload.concept = (payload.concept || []).filter(r => !NON_THEME_RE.test(r.n)).map(clean);
   return payload;
