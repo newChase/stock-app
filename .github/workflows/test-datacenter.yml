@@ -1,0 +1,13 @@
+name: test-datacenter
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe datacenter
+        run: |
+          echo '--- industry ---'
+          curl -sS -m 25 -w '\nHTTP=%{http_code}\n' -H 'User-Agent: Mozilla/5.0' -H 'Referer: https://data.eastmoney.com/' 'https://datacenter.eastmoney.com/api/data/v1/get?reportName=RPT_INDUSTRY_FUNDFLOW&columns=ALL&pageNumber=1&pageSize=2&sortColumns=TRADE_DATE&sortTypes=-1' | head -c 600
+          echo
+          echo '--- concept ---'
+          curl -sS -m 25 -w '\nHTTP=%{http_code}\n' -H 'User-Agent: Mozilla/5.0' -H 'Referer: https://data.eastmoney.com/' 'https://datacenter.eastmoney.com/api/data/v1/get?reportName=RPT_CONCEPT_FUNDFLOW&columns=ALL&pageNumber=1&pageSize=2&sortColumns=TRADE_DATE&sortTypes=-1' | head -c 600
