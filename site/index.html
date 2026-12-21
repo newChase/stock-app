@@ -246,7 +246,7 @@ tr:last-child td{border:none}
   <div id="disc-amv"></div>
   <div class="row2 disc-row">
     <label title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> 仅任一策略≥80</label>
-    <label title="个人账本：J&lt;0 或 当日跌≥3% 的买点明显亏损"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（J≥0 且当日&gt;-3%）</label>
+    <label title="剔除当日跌≥3%，或 J&lt;0 且当日下跌且放量（今日量≥前20日均量1.5倍）；J&lt;0 但缩量/收涨止跌不剔除"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（跌≥3%或J&lt;0放量续跌）</label>
     <label title="个人账本：J≥70 的买点波动大、易追高（主线突破不套用）"><input type="checkbox" id="f-j70" onchange="renderPick()"> 排除J≥70追高</label>
     <label title="个人账本：AMV 5日&lt;0 时买入平均收益为负"><input type="checkbox" id="f-amv" onchange="renderPick()"> AMV5日&lt;0不出手</label>
   </div>
@@ -254,7 +254,7 @@ tr:last-child td{border:none}
     <summary>🛡 交易纪律（来自个人账本复盘）</summary>
     <div class="disc-body">
       <div><b>选股</b>：任一策略最高分≥80才重点看，&lt;60放弃；个人账本里B3高分为主时偏弱，优先B1/B2；高盈亏比可看主线突破。</div>
-      <div><b>买点</b>：J&lt;0或当日跌≥3%不接飞刀；J≥70不追高（主线突破不套用）；强势突破票只小仓独立止损。</div>
+      <div><b>买点</b>：当日跌≥3%，或 J&lt;0 且当日下跌且放量（≥20日均量1.5倍）不接飞刀；J&lt;0 但缩量/收涨止跌不一律剔除；J≥70不追高（主线突破不套用）；强势突破票只小仓独立止损。</div>
       <div><b>仓位</b>：单只首仓≤3万（约10%总资产），单只总仓≤5万；最多1~2笔，<b>禁止≥3笔补仓摊平</b>。</div>
       <div><b>止损/持有</b>：开仓前设-4%~-5%硬止损（主线突破按-6%）；不补亏损单；盈利单按趋势持有，目标8~14天（主线突破拿数周~数月，跌破MA20×3走）。</div>
       <div><b>环境/ETF</b>：AMV5日&lt;0新开仓减半或只看最高分≥80；主题ETF≤3~5万，不重仓短炒；短融ETF/逆回购作现金管理。</div>
@@ -453,7 +453,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '35';
+  var V = '36';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
