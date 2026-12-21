@@ -102,6 +102,109 @@ function eventDetailHtml(r) {
     <div class="plan-note">排雷窗口：近${w.reduceDays || 30}天股东减持公告 · 未来${w.unlockDays || 30}天限售解禁（占总股本≥${(EVENTS.thresholds && EVENTS.thresholds.unlockMinRatio) || 1}%）· 未来${w.reportDays || 14}天财报预约披露 · 近${w.forecastDays || 60}天负面业绩预告。数据来自东方财富数据中心，仅作排雷参考。</div>
   </div>`;
 }
+let MACRO = null, macroLoading = null;   // macro.json 宏观避险日历
+let MARKET = null, marketLoading = null; // market.json 大盘量价与情绪
+function bjTodayStr() { return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); }
+function dateDiffDays(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400e3); }
+function loadMacro() {
+  if (macroLoading) return macroLoading;
+  macroLoading = fetch('macro.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { if (j && Array.isArray(j.events)) { MACRO = j; refreshMarketUi(); } })
+    .catch(() => {});
+  return macroLoading;
+}
+function loadMarket() {
+  if (marketLoading) return marketLoading;
+  marketLoading = fetch('market.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { if (j && j.indices) { MARKET = j; refreshMarketUi(); } })
+    .catch(() => {});
+  return marketLoading;
+}
+function refreshMarketUi() {
+  if ($('macro-card')) $('macro-card').innerHTML = macroCardHtml();
+  if ($('market-card')) $('market-card').innerHTML = marketCardHtml();
+  if ($('hold-macro')) $('hold-macro').innerHTML = macroHoldAlertHtml();
+  if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+}
+function macroInfo() {
+  if (!MACRO) return null;
+  const today = bjTodayStr();
+  const evs = (MACRO.events || []).filter(e => (e.avoidEnd || e.date) >= today);
+  const active = evs.filter(e => e.level === 'high' && e.avoidStart && e.avoidEnd && today >= e.avoidStart && today <= e.avoidEnd);
+  const high = evs.filter(e => e.level === 'high' && e.date >= today).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+  const next = high[0] || null;
+  const nextDays = next ? dateDiffDays(today, next.date) : null;
+  return { today, active, high, next, nextDays, evs };
+}
+function macroCardHtml() {
+  if (!MACRO) return '';
+  const s = macroInfo(); if (!s) return '';
+  const active = s.active;
+  const inWindow = (MACRO.events || []).filter(e => e.date >= s.today && dateDiffDays(s.today, e.date) <= 21);
+  const rows = inWindow.slice(0, 4);
+  const rowHtml = e => {
+    const dl = dateDiffDays(s.today, e.date);
+    const when = dl === 0 ? '今天' : dl === 1 ? '明天' : dl + '天后';
+    const tag = e.level === 'high' ? `<span class="tag r">高</span>` : `<span class="tag y">中</span>`;
+    const avoid = e.level === 'high' && e.avoidStart && dl <= 7 ? ` · 避险期 ${esc(e.avoidStart.slice(5))}~${esc((e.avoidEnd || e.date).slice(5))}` : '';
+    const desc = e.desc && dl <= 7 ? `<div class="macro-desc">${esc(e.desc)}${avoid}</div>` : '';
+    return `<div class="macro-row">${tag}<b>${esc(e.date.slice(5))} ${esc(e.time || '')}</b> ${esc(e.title)} <span style="color:var(--muted)">· ${when}${e.estimated ? '（预计）' : ''}</span>${desc}</div>`;
+  };
+  let head;
+  if (active.length) {
+    head = `<div class="h-alert red">⛔ 当前处于宏观避险期：${esc(active.map(e => `${e.date.slice(5)} ${e.time} ${e.title}`).join('；'))}。建议暂停新开仓、降低仓位/空仓观望，等事件落地后再做。</div>`;
+  } else if (s.next && s.nextDays <= 3) {
+    head = `<div class="h-alert yellow">⚠ 避险预告：${esc(s.next.date.slice(5))} ${esc(s.next.time || '')} ${esc(s.next.title)}（${s.nextDays === 0 ? '今天' : s.nextDays === 1 ? '明天' : s.nextDays + '天后'}）。建议提前减仓，避险期间尽量不持股。</div>`;
+  } else if (s.next) {
+    head = `<div class="h-alert green">✅ 当前不在重点避险期；下次：${esc(s.next.date.slice(5))} ${esc(s.next.time || '')} ${esc(s.next.title)}（${s.nextDays}天后）</div>`;
+  } else {
+    head = `<div class="h-alert yellow">⚠ 宏观日历暂无未来事件，请更新 scripts/macro.mjs 后重新运行</div>`;
+  }
+  return `<div class="card" style="margin:12px 12px 8px;padding:10px 12px;${active.length ? 'border-color:rgba(239,68,68,.55)' : ''}">
+    <h3>🌍 宏观避险日历 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">（基准日 ${esc(MACRO.date || '')}）</span></h3>
+    ${head}
+    ${rows.length ? `<div style="margin-top:6px">${rows.map(rowHtml).join('')}</div>` : ''}
+    <div class="plan-note" style="margin-top:6px">避险窗口：美国CPI/PPI/非农/PCE（北京时间21:30公布）→ 公布当日尾盘前减仓、次日观察；美联储议息（凌晨03:00）→ 前一日至决议日；国内重要数据/会议→ 当日。关税/贸易/地缘突发当天不新开仓、不抄底；事件不改个股评分。</div>
+  </div>`;
+}
+function macroHoldAlertHtml() {
+  if (!MACRO) return '';
+  const s = macroInfo(); if (!s) return '';
+  if (s.active.length) {
+    return `<div class="h-alert red" style="margin:12px 12px 0">⛔ 宏观避险期：${esc(s.active.map(e => `${e.date.slice(5)} ${e.time} ${e.title}`).join('；'))}。建议已持仓降低仓位、尾盘前减仓，避险期间尽量不持股。</div>`;
+  }
+  if (s.next && s.nextDays <= 2) {
+    const when = s.nextDays === 0 ? '今天' : s.nextDays === 1 ? '明天' : s.nextDays + '天后';
+    return `<div class="h-alert yellow" style="margin:12px 12px 0">⚠ 避险预告：${esc(s.next.date.slice(5))} ${esc(s.next.time || '')} ${esc(s.next.title)}（${when}）。建议提前降低仓位，避险期间尽量不持股。</div>`;
+  }
+  return '';
+}
+function marketCardHtml() {
+  if (!MARKET) return '';
+  const m = MARKET, ind = m.indices || {};
+  const list = [ind.sh, ind.sz, ind.cyb].filter(Boolean);
+  const idxHtml = list.map(x => `<div class="mkt-pill"><span>${esc(x.name)}</span><b style="color:${x.pct >= 0 ? 'var(--red)' : 'var(--green)'}">${x.pct >= 0 ? '+' : ''}${x.pct}%</b><span>量 ${x.volPrevRatio}x/昨 · 20日 ${x.volRatio20}x</span></div>`).join('');
+  const sigHtml = (m.signals || []).map(s => {
+    const cls = s.level === 'risk' ? 'red' : s.level === 'warn' ? 'yellow' : s.level === 'ok' ? 'green' : 'blue';
+    const ic = s.level === 'risk' ? '⛔' : s.level === 'warn' ? '⚠' : s.level === 'ok' ? '✅' : 'ℹ';
+    return `<div class="h-alert ${cls}">${ic} <b>${esc(s.title)}</b>：${esc(s.text)}</div>`;
+  }).join('');
+  const b = m.breadth || {};
+  const amt = b.amount != null ? (b.amount >= 10000 ? (b.amount / 10000).toFixed(2) + ' 万亿' : b.amount + ' 亿') : '-';
+  const med = b.medianPct != null ? (b.medianPct >= 0 ? '+' : '') + b.medianPct + '%' : '-';
+  const br = `涨 <b style="color:var(--red)">${b.up ?? '-'}</b> / 跌 <b style="color:var(--green)">${b.down ?? '-'}</b>${b.limitUp ? ` · 涨停 ${b.limitUp}` : ''}${b.limitDown ? ` · 跌超9.8% ${b.limitDown}` : ''} · 成交 ${amt} · 中位数 ${med}`;
+  const hist = ((ind.sh && ind.sh.history) || []).map(x => `<span class="mkt-h">${esc(x.d.slice(5))} <b style="color:${x.pct >= 0 ? 'var(--red)' : 'var(--green)'}">${x.pct >= 0 ? '+' : ''}${x.pct}%</b> ${x.vr < 0.9 ? '缩量' : x.vr > 1.1 ? '放量' : '平量'}</span>`).join('');
+  return `<div class="card" style="margin:0 12px 8px;padding:10px 12px">
+    <h3>📊 大盘量价与情绪 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">（${esc(m.date || '')}）</span></h3>
+    <div class="mkt-grid">${idxHtml}</div>
+    <div class="plan-note" style="margin-top:4px">${br}</div>
+    ${sigHtml}
+    ${hist ? `<div class="plan-note" style="margin-top:6px">近5日上证（涨跌 / 量能）：${hist}</div>` : ''}
+    <div class="plan-note">口诀：缩量上涨（指数涨但量比昨天小）多为增量资金不足，容易冲高回落；放量下跌/放量滞涨/普跌同样要防；放量普涨才较健康。量能对比为上证指数成交量。</div>
+  </div>`;
+}
 let watchlist = JSON.parse(localStorage.getItem('watchlist2') || '[]');
 
 // ===== 工具 =====
@@ -316,12 +419,16 @@ function renderPick() {
   const list = filtered();
   const d = list._drop || {};
   const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.fv && `市值<60亿 ${d.fv}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.event && `事件风险 ${d.event}`, d.main && `非主板 ${d.main}`, d.dive && `不接飞刀 ${d.dive}`, d.j70 && `J≥70追高 ${d.j70}`, d.amv && `AMV5日偏弱 ${d.amv}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
+  const ms = macroInfo();
+  const macroGate = $('f-macro') && $('f-macro').checked;
+  const macroBlock = !!(macroGate && ms && ms.active.length);
   const actDisc = [
     ($('f-high80') && $('f-high80').checked) && '仅任一策略≥80',
     ($('f-dive') && $('f-dive').checked) && '不接飞刀',
     ($('f-j70') && $('f-j70').checked) && '排除J≥70',
     ($('f-amv') && $('f-amv').checked) && 'AMV5日<0不出手',
     ($('f-event') && $('f-event').checked) && ('排除事件风险' + (EVENTS ? '（' + EVENTS.date + '）' : '')),
+    macroGate && '避险期暂停出手',
   ].filter(Boolean).join(' · ');
   $('stat').innerHTML = `数据日期 ${DATA.date} · 全市场 ${DATA.total} 只 · 符合条件 <b style="color:var(--text)">${list.length}</b> 只` +
     (actDisc ? `<br>纪律过滤：${actDisc}` : '') +
@@ -329,13 +436,15 @@ function renderPick() {
   const a5 = amv5Change();
   const amvWeak = $('f-amv') && $('f-amv').checked && a5 != null && a5 < 0;
   const boBlocked = curStrat === 5 && a5 != null && a5 < 0;
-  el.innerHTML = list.slice(0, pickLimit).map(r => itemHtml(r, scoreOf(r), curStrat < 0 ? bestLabel(r) : KEYS[curStrat])).join('')
+  el.innerHTML = macroBlock
+    ? `<div class="empty">⛔ 当前处于宏观避险期：${esc(ms.active.map(e => `${e.date.slice(5)} ${e.time || ''} ${e.title}`).join('；'))}<br>建议暂停新开仓、避险期间尽量不持股；取消勾选「避险期暂停出手」可查看候选</div>`
+    : (list.slice(0, pickLimit).map(r => itemHtml(r, scoreOf(r), curStrat < 0 ? bestLabel(r) : KEYS[curStrat])).join('')
     || (boBlocked
       ? `<div class="empty">⚠ 主线突破要求 AMV 5日≥0，当前 AMV 5日 ${a5.toFixed(2)}% 环境偏弱，策略暂停开仓（全部封顶 35 分）<br>可切到其他策略，或等 AMV 5日转正后再看</div>`
       : amvWeak
         ? `<div class="empty">⚠ AMV 5日 ${a5.toFixed(2)}% 市场偏弱，纪律过滤「AMV5日<0不出手」已暂停开仓<br>可取消该过滤查看候选，或等环境转强再出手</div>`
-        : `<div class="empty">没有符合条件的股票，试试降低最低分或取消部分纪律过滤</div>`);
-  $('more').style.display = list.length > pickLimit ? '' : 'none';
+        : `<div class="empty">没有符合条件的股票，试试降低最低分或取消部分纪律过滤</div>`));
+  $('more').style.display = (!macroBlock && list.length > pickLimit) ? '' : 'none';
   scanSyncLabel();
 }
 function showMore() { pickLimit += 50; renderPick(); }
@@ -2107,6 +2216,8 @@ async function loadData() {
     loadIndustryMap();
     loadReview();
     loadEvents();
+    loadMacro();
+    loadMarket();
     renderPick();
     if ($('page-search').classList.contains('active')) doSearch();
     if ($('page-watch').classList.contains('active')) renderWatch();

@@ -176,7 +176,8 @@ for (const r of results) {
   row.o = r1(kb.open);   // 今日开盘价（用于判断放量大阴线实体跌幅）
   const chgT = (kb.close - kp.close) / kp.close * 100;
   const limPct = /ST/i.test(r.name) ? 5 : /^(30|68)/.test(r.code) ? 20 : 10;
-  row.a = r1(kb.vol * 100 * kb.close / 1e8);
+  // 腾讯科创板（688/689）日K成交量单位是股，主板/创业板是手（×100 股）
+  row.a = r1((/^68/.test(r.code) ? kb.vol : kb.vol * 100) * kb.close / 1e8);
   row.l = r.totalBars;
   if (kb.close >= kb.high && chgT >= limPct - 0.3) row.zt = 1;
   if ((s.details.B3.reasons || []).some(x => /^非小阳线/.test(x.t))) row.b3c = 1;   // B3 非小阳线封顶标记（资金/活跃市值加分后仍须 ≤70）
@@ -210,7 +211,7 @@ for (const f of fs.readdirSync(KLINE_DIR)) if (f.endsWith('.json')) fs.unlinkSyn
 for (const [code, body] of kfiles) fs.writeFileSync(path.join(KLINE_DIR, code + '.json'), body);
 
 fs.writeFileSync(OUT, JSON.stringify({
-  date, generated: new Date().toISOString(), keys: KEYS,
+  date, generated: new Date().toISOString(), keys: KEYS, amtFix: 1,
   total: stocks.length, failed, stocks, details, dates,
 }));
 const kb = (fs.statSync(OUT).size / 1024).toFixed(0);

@@ -187,6 +187,14 @@ tr:last-child td{border:none}
 .disc-amv.weak{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.08)}
 .disc-amv b{font-size:12px}
 .disc-amv .amv5{font-weight:600;color:var(--text)}
+.macro-row{font-size:12px;line-height:1.55;padding:4px 0;border-top:1px dashed var(--border)}
+.macro-row:first-child{border-top:0}
+.macro-row .tag{font-size:10px;padding:1px 6px;margin-right:4px}
+.macro-desc{font-size:11px;color:var(--muted);line-height:1.5;margin-top:1px}
+.mkt-grid{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 2px}
+.mkt-pill{flex:1;min-width:92px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:5px 7px;font-size:10px;line-height:1.5;color:var(--muted)}
+.mkt-pill b{display:block;font-size:14px}
+.mkt-h{display:inline-block;margin-right:6px;white-space:nowrap}
 .disc-row{padding-top:0}
 .disc-row label{color:var(--text)}
 .disc-box{margin:0 12px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;font-size:12px;color:var(--muted)}
@@ -243,12 +251,15 @@ tr:last-child td{border:none}
     <button class="btn btn-primary btn-sm" id="scan-btn" onclick="triggerScan()">🔄 实时扫描全市场</button>
     <span class="scan-status" id="scan-status"></span>
   </div>
+  <div id="macro-card"></div>
+  <div id="market-card"></div>
   <div id="disc-amv"></div>
   <div class="row2 disc-row">
     <label title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> 仅任一策略≥80</label>
     <label title="剔除 J&lt;0 且当日下跌且放量（今量≥前20日均量1.5倍），或放量大阴线（阴线实体跌幅≥3%且放量1.5倍）；J&lt;0 但缩量/收涨不一律剔除"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（J&lt;0放量续跌/放量大阴线）</label>
     <label title="个人账本：J≥70 的买点波动大、易追高（主线突破不套用）"><input type="checkbox" id="f-j70" onchange="renderPick()"> 排除J≥70追高</label>
     <label title="个人账本：AMV 5日&lt;0 时买入平均收益为负"><input type="checkbox" id="f-amv" onchange="renderPick()"> AMV5日&lt;0不出手</label>
+    <label title="重点会议/美国CPI·PPI·非农·FOMC等避险窗口内暂停出票，尽量不持股；取消勾选可查看候选"><input type="checkbox" id="f-macro" checked onchange="renderPick()"> 避险期暂停出手</label>
   </div>
   <details class="disc-box">
     <summary>🛡 交易纪律（来自个人账本复盘）</summary>
@@ -318,6 +329,7 @@ tr:last-child td{border:none}
 <!-- ===== 持仓提醒 ===== -->
 <div class="page" id="page-holdings">
   <div class="hdr"><h1>💼 持仓提醒</h1><span class="badge" id="hold-sync" style="background:var(--bg3);color:var(--muted)">本机</span></div>
+  <div id="hold-macro"></div>
   <div id="holdings-content"></div>
 </div>
 
@@ -453,7 +465,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '37';
+  var V = '39';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
