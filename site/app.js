@@ -298,6 +298,8 @@ function discTags(r) {
   else if (dv.heavyFall) out.push(`<span class="tag r">J&lt;0 放量下跌</span>`);
   else if (dv.jNeg) out.push(`<span class="tag y">J&lt;0 ${dv.gNeg ? '缩量续跌' : '超跌区'}</span>`);
   else if (r.g != null && r.g <= -3) out.push(`<span class="tag y">当日跌${Math.abs(r.g).toFixed(1)}% 未放量</span>`);
+  if (r.b1c) out.push(`<span class="tag r">B1放量下跌·封顶75</span>`);
+  else if (r.b1x) out.push(`<span class="tag y">B1放量下跌·黄线例外</span>`);
   if (r.j != null && r.j >= 70 && !bo) out.push(`<span class="tag y">J≥70 不追高</span>`);
   return out.join('');
 }

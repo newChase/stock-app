@@ -69,6 +69,7 @@ const MACD_NEAR_PCT=0.2;   // 假金叉/假死叉"即将交叉"的阈值：|DIF�
 // B1/B2 经验门槛：高分 B1 必须 J<10；J 10~16 属 B1 观察区（封顶 75 分，进不了高分）；J≥16 封顶 35 分
 // B2 = B1 买点次日、当天阳线涨幅 ≥3.8%；不满足封顶 CAP 分
 const B12 = { B1_MAX_J: 10, B1_SOFT_J: 16, J_CAP: 75, B2_MIN_GAIN: 3.8, PREV_B1_MIN: 50, CAP: 35 };
+const B1_VOL_DOWN_CAP = 75;   // B1 当日相比昨天放量下跌（非黄白线之间靠近黄线）→ 封顶 75 分，进不了高分（≥80）
 const B1_VETO_BODY = -3;   // 放量大阴线：阴线实体跌幅 ≥3%（close/open−1 ≤ −3%）且量 > 20日均量×1.5
 // 按「MACD三种用法.md → 评分应用」表逐项判定，返回 {adj, sig:[{code,label,v}], dif, dea, hist}
 function macdSignals(dk){
@@ -481,6 +482,15 @@ function scoreStock(dk, wk, meta){
     const reasons=[]; let s=0;
     const j=J[idx];
     const cp=idx>0?(closes[idx]-closes[idx-1])/closes[idx-1]*100:0;
+    // 相比昨天放量下跌：今日量 > 昨日量 且 今日收跌；例外 = 股价在黄白线之间且离黄线更近
+    const prevVol=idx>0?vols[idx-1]:null;
+    const volUpVsPrev=prevVol!=null&&vols[idx]>prevVol;
+    const zxW=zxbx[idx], zxY=zxhx[idx], px=closes[idx];
+    const betweenWY=zxW!=null&&zxY!=null&&px>Math.min(zxW,zxY)&&px<Math.max(zxW,zxY);
+    const nearYellow=betweenWY&&Math.abs(px-zxY)<Math.abs(px-zxW);
+    const volDownVsPrev=idx>0&&volUpVsPrev&&cp<0;
+    const volDownCap=volDownVsPrev&&!nearYellow;
+    const volDownExc=volDownVsPrev&&nearYellow;
     // 教训（2026-12-17 常山北明）+ 近半年回测：J 深度超跌（<−10）不是好买点（反弹不确定），只给 +5
     if(j<-10){s+=5;reasons.push({t:'J值<-10深度超跌('+j.toFixed(1)+(cp<=-5?', 当日'+cp.toFixed(1)+'%':'')+')·超跌≠止跌',v:+5});}
     else if(j<0){
@@ -518,7 +528,7 @@ function scoreStock(dk, wk, meta){
       if(bodyPct<=B1_VETO_BODY&&vols[k]>av20*1.5){ vetoed=true; break; }
     }
     if(vetoed){ s=-999; reasons.push({t:'近期出现放量大阴线(实体跌≥3%)(一票否决)',v:-999}); }
-    return { score:vetoed?0:Math.max(0,Math.min(100,s)), vetoed, reasons, j };
+    return { score:vetoed?0:Math.max(0,Math.min(100,s)), vetoed, reasons, j, volDownCap, volDownExc };
   };
 
   // --- B1 score (100pt scale) ---
@@ -684,6 +694,21 @@ function scoreStock(dk, wk, meta){
       b1Final=cap;
     }
   }
+  // B1 相比昨天放量下跌（非黄白线间靠近黄线）→ 封顶 75 分，进不了高分；黄白线间靠近黄线例外不封顶
+  {
+    const volPrevRatio = n>1 && vols[n-2]>0 ? vols[n-1]/vols[n-2] : null;
+    const volTxt = volPrevRatio!=null ? '量 '+volPrevRatio.toFixed(2)+'x' : '放量';
+    if(!b1Vetoed && b1Final>0 && b1cur.volDownCap){
+      if(b1Final>B1_VOL_DOWN_CAP){
+        b1reasons.push({t:'相比昨日放量下跌（'+volTxt+'，'+chgPct.toFixed(1)+'%）且不在黄白线之间靠近黄线 → B1封顶'+B1_VOL_DOWN_CAP+'分',v:B1_VOL_DOWN_CAP-b1Final});
+        b1Final=B1_VOL_DOWN_CAP;
+      } else {
+        b1reasons.push({t:'相比昨日放量下跌（'+volTxt+'，'+chgPct.toFixed(1)+'%）且不在黄白线之间靠近黄线 → B1封顶'+B1_VOL_DOWN_CAP+'分（当前未超）',v:0});
+      }
+    } else if(!b1Vetoed && b1Final>0 && b1cur.volDownExc){
+      b1reasons.push({t:'相比昨日放量下跌（'+volTxt+'，'+chgPct.toFixed(1)+'%），但股价在黄白线之间且更靠近黄线 → 例外不封顶',v:0});
+    }
+  }
   if(!b2Core && b2Final>B12.CAP){
     b2reasons.push({t:'非B1次日+涨幅≥'+B12.B2_MIN_GAIN+'%（封顶'+B12.CAP+'分）',v:B12.CAP-b2Final});
     b2Final=B12.CAP;
@@ -711,6 +736,7 @@ function scoreStock(dk, wk, meta){
     code:'', name:'', price:lc, chg:chgPct,
     scores, bestStrategy:best[0], bestScore:best[1],
     weekPos, whiteAboveYellow, latestJ,volRatio, macdAdj, macdReasons,
+    b1VolDownCap: b1cur.volDownCap, b1VolDownExc: b1cur.volDownExc,
     distVeto, distMed, distItems,
     details:{
       B1:{score:b1Final,reasons:b1reasons},

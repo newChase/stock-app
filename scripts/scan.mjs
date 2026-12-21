@@ -165,6 +165,8 @@ for (const r of results) {
     m: s.macdAdj,   // MACD 辅助加减分（已并入 s 的 B1/B2/B3）
   };
   if (/ST/i.test(r.name)) row.st = 1;
+  if (s.b1VolDownCap) row.b1c = 1;   // B1 相比昨日放量下跌（非黄白线间靠近黄线）→ 封顶 75 分
+  if (s.b1VolDownExc) row.b1x = 1;   // B1 相比昨日放量下跌，但黄白线间更靠近黄线 → 例外不封顶
   // 主力出货六种方式：dh=1 一票否决（全部策略 0 分）；dm=MEDIUM 命中条数（每条 −30）；dd=信号明细
   if (s.distItems && s.distItems.length) {
     if (s.distVeto) row.dh = 1;

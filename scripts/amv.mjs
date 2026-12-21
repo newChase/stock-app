@@ -174,6 +174,7 @@ for (const r of d.stocks) {
     const av = k === 'B2' ? avB2 : k === '主线突破' ? 0 : avGen;
     return Math.max(0, Math.min(100, v + fa + av));
   });
+  if (r.b1c === 1 && r.s[0] > 75) r.s[0] = 75;   // B1 放量下跌封顶在 AMV 加分后仍生效
   if (r.s[2] > 70 && b3Cap(r)) r.s[2] = 70;
   if (boIdx >= 0 && r.s.length > boIdx) {
     const raw = r.s[boIdx] || 0;

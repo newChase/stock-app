@@ -174,6 +174,7 @@ for (const r of d.stocks) {
   const av = r.av || 0, av2 = r.av2 != null ? r.av2 : av;
   const avs = KEYS.map(k => k === 'B2' ? av2 : k === '主线突破' ? 0 : av);
   r.s = base.map((v, i) => v > 0 ? Math.max(0, Math.min(100, v + (adjs[i] || 0) + (avs[i] || 0))) : 0);
+  if (r.b1c === 1 && r.s[0] > 75) r.s[0] = 75;   // B1 放量下跌封顶在资金加分后仍生效
   if (r.s[2] > 70 && b3NonSmallYang(r)) r.s[2] = 70;
   if (boIdx >= 0 && r.s.length > boIdx && r.bk === 0) r.s[boIdx] = Math.min(r.s[boIdx], 35);
   if (adjGen) { adjN++; dist[adjGen] = (dist[adjGen] || 0) + 1; }
