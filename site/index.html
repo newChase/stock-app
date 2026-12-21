@@ -228,6 +228,8 @@ tr:last-child td{border:none}
 .ff-big{flex-shrink:0;font-size:14px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;padding-top:1px;white-space:nowrap}
 .ff-up{color:var(--red)!important} .ff-down{color:var(--green)!important} .ff-flat{color:var(--muted)!important}
 .ff-foot{font-size:11px;color:var(--muted);line-height:1.6;margin:6px 14px 12px}
+#flow-ctrl{gap:5px}
+#flow-ctrl .kbtn{padding:4px 8px}
 </style>
 </head>
 <body>
@@ -450,7 +452,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '33';
+  var V = '34';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
