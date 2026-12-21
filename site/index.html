@@ -275,6 +275,7 @@ tr:last-child td{border:none}
     <label><input type="checkbox" id="f-fv" checked onchange="renderPick()"> 排除市值&lt;60亿</label>
     <label><input type="checkbox" id="f-turn" checked onchange="renderPick()"> 排除换手高风险</label>
     <label><input type="checkbox" id="f-dist" checked onchange="renderPick()"> 排除主力出货</label>
+    <label title="近30天股东减持公告、未来30天限售解禁(占总股本≥1%)、未来14天财报预约披露、近60天负面业绩预告"><input type="checkbox" id="f-event" checked onchange="renderPick()"> 排除事件风险</label>
   </div>
   <div class="row2">
     <label>主力资金 <select id="f-flow" onchange="renderPick()"><option value="">不限</option><option value="mf">今日净流入</option><option value="mf5">5日净流入</option><option value="both">今日&amp;5日均净流入</option></select></label>
@@ -452,7 +453,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '34';
+  var V = '35';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页

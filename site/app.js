@@ -24,6 +24,73 @@ function loadIndustryMap() {
     .catch(() => {});
   return indLoading;
 }
+let EVENTS = null;               // events.json 个股事件风险（减持/解禁/财报/负面预告）
+let eventsLoading = null;
+function loadEvents() {
+  if (eventsLoading) return eventsLoading;
+  eventsLoading = fetch('events.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if (j && j.stocks) {
+        EVENTS = j;
+        if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+        if ($('page-holdings') && $('page-holdings').classList.contains('active')) renderHoldings();
+        const ed = $('event-detail');
+        if (ed && currentDetail) ed.innerHTML = eventDetailHtml(currentDetail);
+      }
+    })
+    .catch(() => {});
+  return eventsLoading;
+}
+function eventRisks(code) {
+  const e = EVENTS && EVENTS.stocks && EVENTS.stocks[String(code)];
+  if (!e) return [];
+  const w = EVENTS.window || {}, out = [];
+  if (e.reduce) {
+    const r = e.reduce, hs = (r.holders || []).length ? '，' + r.holders.slice(0, 2).join('、') : '';
+    out.push({ k: 'reduce', cls: 'r', short: `减持 ${r.daysAgo}天前`,
+      title: `股东减持：${r.date} 公告（${r.daysAgo}天前）${r.n}条，合计约 ${r.shares} 万股${hs}`,
+      text: `股东减持公告：近 ${w.reduceDays || 30} 天共 ${r.n} 条，最新 ${r.date}，合计约 ${r.shares} 万股${hs}` });
+  }
+  if (e.unlock) {
+    const u = e.unlock;
+    out.push({ k: 'unlock', cls: 'y', short: `解禁 ${u.ratio}%`,
+      title: `限售解禁：${u.date}（${u.daysLeft}天后）约 ${u.mcap} 亿元，占总股本 ${u.ratio}%`,
+      text: `限售解禁：${u.date}（${u.daysLeft}天后）解禁 ${u.shares} 万股，占总股本 ${u.ratio}%，参考市值约 ${u.mcap} 亿元${u.type ? '（' + u.type + '）' : ''}` });
+  }
+  if (e.report) {
+    const p = e.report;
+    out.push({ k: 'report', cls: 'y', short: `财报 ${p.daysLeft}天后`,
+      title: `财报披露：${p.date}（${p.daysLeft}天后）预约披露 ${p.type}`,
+      text: `财报预约披露：${p.date}（${p.daysLeft}天后）${p.type}` });
+  }
+  if (e.forecast) {
+    const f = e.forecast;
+    const amp = (f.ampLower != null && f.ampUpper != null) ? `，预计同比 ${f.ampLower}% ~ ${f.ampUpper}%` : '';
+    out.push({ k: 'forecast', cls: 'r', short: `业绩${f.type}`,
+      title: `负面业绩预告：${f.report ? f.report + ' ' : ''}${f.type}（${f.date} 公告${amp}）`,
+      text: `负面业绩预告：${f.date} 公告${f.report ? ' ' + f.report : ''} ${f.type}${amp}` });
+  }
+  return out;
+}
+function hasEventRisk(r) {
+  const e = EVENTS && EVENTS.stocks && EVENTS.stocks[String(r.c)];
+  return !!(e && (e.reduce || e.unlock || e.report || e.forecast));
+}
+function eventTags(r) {
+  return eventRisks(r.c).map(x => `<span class="tag ${x.cls}">${esc(x.short)}</span>`).join('');
+}
+function eventDetailHtml(r) {
+  if (!EVENTS) return '';
+  const risks = eventRisks(r.c), w = EVENTS.window || {};
+  return `<div class="card" style="margin:0 0 12px;${risks.length ? 'border-color:rgba(245,158,11,.5)' : ''}">
+    <h3>⚠ 事件风险 <span style="font-size:11px;font-weight:400;color:var(--muted)">（基准日 ${esc(EVENTS.date || '')}）</span></h3>
+    ${risks.length
+      ? risks.map(x => `<div class="reason-item neg">⚠ ${esc(x.text)}</div>`).join('')
+      : `<div class="plan-note" style="color:var(--green)">✅ 近期无减持、解禁、财报披露、负面业绩预告提示</div>`}
+    <div class="plan-note">排雷窗口：近${w.reduceDays || 30}天股东减持公告 · 未来${w.unlockDays || 30}天限售解禁（占总股本≥${(EVENTS.thresholds && EVENTS.thresholds.unlockMinRatio) || 1}%）· 未来${w.reportDays || 14}天财报预约披露 · 近${w.forecastDays || 60}天负面业绩预告。数据来自东方财富数据中心，仅作排雷参考。</div>
+  </div>`;
+}
 let watchlist = JSON.parse(localStorage.getItem('watchlist2') || '[]');
 
 // ===== 工具 =====
@@ -72,6 +139,7 @@ function itemHtml(r, sc, label) {
     tr.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
     fu.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
     discTags(r) +
+    eventTags(r) +
     (pm && pm.sim >= POS_SHOW ? `<span class="tag p">≈${esc(pm.t.name)} ${Math.round(pm.sim * 100)}%</span>` : '') +
     (r.m != null && Math.abs(r.m) >= 10 ? `<span class="tag ${r.m > 0 ? 'b' : 'r'}">MACD ${r.m > 0 ? '+' : ''}${r.m}</span>` : '');
   return `<div class="result-item" onclick="openDetail('${r.c}')">
@@ -157,6 +225,7 @@ function filtered() {
   const noDistEl = $('f-dist'), noDist = noDistEl ? noDistEl.checked : false;
   const mainEl = $('f-main'), mainOnly = mainEl ? mainEl.checked : false;
   const noFvEl = $('f-fv'), noFv60 = noFvEl ? noFvEl.checked : false;
+  const noEvEl = $('f-event'), noEvent = noEvEl ? noEvEl.checked : false;
   // 可选筛选：主力资金（今日/5日净流入）、筹码（获利盘 30-70% / 集中度<20 / 现价高于平均成本）
   const flowF = ($('f-flow') || {}).value || '', chipF = ($('f-chip') || {}).value || '';
   const flowOk = r => flowF === '' ||
@@ -184,6 +253,7 @@ function filtered() {
     (noFv60 && r.fv != null && r.fv < 60) ||
     (noTurn && turnoverRisk(r).block) ||
     (noDist && (r.dh || r.dm)) ||
+    (noEvent && hasEventRisk(r)) ||
     (mainOnly && !isMainBoard(r.c)) ||
     (noDive && failDive(r)) ||
     (noJ70 && failJ70(r)) ||
@@ -191,7 +261,7 @@ function filtered() {
     !flowOk(r) || !chipOk(r);
   const passedScore = DATA.stocks.filter(r => (highOnly ? Math.max(...r.s) >= 80 : scoreOf(r) >= min) && (!onlyWeek || r.w === 2));
   const list = passedScore.filter(r => !fails(r));
-  const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, fv: 0, turn: 0, dist: 0, main: 0, dive: 0, j70: 0, amv: 0, flow: 0, chip: 0 };
+  const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, fv: 0, turn: 0, dist: 0, event: 0, main: 0, dive: 0, j70: 0, amv: 0, flow: 0, chip: 0 };
   for (const r of passedScore) {
     if (noSt && r.st) drop.st++;
     if (noNew && (r.l || 0) < 240) drop.new++;
@@ -201,6 +271,7 @@ function filtered() {
     if (noFv60 && r.fv != null && r.fv < 60) drop.fv++;
     if (noTurn && turnoverRisk(r).block) drop.turn++;
     if (noDist && (r.dh || r.dm)) drop.dist++;
+    if (noEvent && hasEventRisk(r)) drop.event++;
     if (mainOnly && !isMainBoard(r.c)) drop.main++;
     if (noDive && failDive(r)) drop.dive++;
     if (noJ70 && failJ70(r)) drop.j70++;
@@ -219,12 +290,13 @@ function renderPick() {
   if (!DATA) { el.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">正在加载全市场评分…</div></div>`; return; }
   const list = filtered();
   const d = list._drop || {};
-  const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.fv && `市值<60亿 ${d.fv}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.main && `非主板 ${d.main}`, d.dive && `不接飞刀 ${d.dive}`, d.j70 && `J≥70追高 ${d.j70}`, d.amv && `AMV5日偏弱 ${d.amv}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
+  const dropTxt = [d.st && `ST ${d.st}`, d.new && `次新 ${d.new}`, d.zt && `涨停封板 ${d.zt}`, d.amt && `成交额不足 ${d.amt}`, d.low && `<2元 ${d.low}`, d.fv && `市值<60亿 ${d.fv}`, d.turn && `换手风险 ${d.turn}`, d.dist && `主力出货 ${d.dist}`, d.event && `事件风险 ${d.event}`, d.main && `非主板 ${d.main}`, d.dive && `不接飞刀 ${d.dive}`, d.j70 && `J≥70追高 ${d.j70}`, d.amv && `AMV5日偏弱 ${d.amv}`, d.flow && `资金流不符 ${d.flow}`, d.chip && `筹码不符 ${d.chip}`].filter(Boolean).join(' · ');
   const actDisc = [
     ($('f-high80') && $('f-high80').checked) && '仅任一策略≥80',
     ($('f-dive') && $('f-dive').checked) && '不接飞刀',
     ($('f-j70') && $('f-j70').checked) && '排除J≥70',
     ($('f-amv') && $('f-amv').checked) && 'AMV5日<0不出手',
+    ($('f-event') && $('f-event').checked) && ('排除事件风险' + (EVENTS ? '（' + EVENTS.date + '）' : '')),
   ].filter(Boolean).join(' · ');
   $('stat').innerHTML = `数据日期 ${DATA.date} · 全市场 ${DATA.total} 只 · 符合条件 <b style="color:var(--text)">${list.length}</b> 只` +
     (actDisc ? `<br>纪律过滤：${actDisc}` : '') +
@@ -1259,6 +1331,7 @@ function openDetail(code) {
         <div class="score-label">${bestName}</div>
       </div>
     </div>
+    <div id="event-detail">${eventDetailHtml(r)}</div>
     <div id="disc-detail">${discDetailHtml(r)}</div>
     <div class="card" style="margin:0 0 12px;padding:12px 10px 10px">
       <div style="display:flex;align-items:baseline;gap:8px;padding:0 4px 4px">
@@ -1581,7 +1654,8 @@ function holdCardHtml(a, h) {
   const tagCls = !a.top ? 'g' : a.top.level === 'red' ? 'r' : a.top.level === 'yellow' ? 'y' : a.top.level === 'green' ? 'g' : 'b';
   const tagTxt = !a.top ? '持有观察' : a.top.level === 'red' ? '⛔ 需处理' : a.top.level === 'yellow' ? '⚠ 重点观察' : a.top.level === 'green' ? '🎯 止盈/到期' : '⏳ 持有中';
   const border = a.top ? (a.top.level === 'red' ? 'rgba(239,68,68,.55)' : a.top.level === 'yellow' ? 'rgba(245,158,11,.5)' : a.top.level === 'green' ? 'rgba(34,197,94,.5)' : 'rgba(79,156,249,.45)') : 'var(--border)';
-  const alertsHtml = a.alerts.map(x => `<div class="h-alert ${x.level}">${esc(x.text)}</div>`).join('');
+  const alertsHtml = a.alerts.map(x => `<div class="h-alert ${x.level}">${esc(x.text)}</div>`).join('') +
+    eventRisks(a.code).map(x => `<div class="h-alert ${x.cls === 'r' ? 'red' : 'yellow'}">⚠ ${esc(x.title)}</div>`).join('');
   const cur = h && h.strategy ? h.strategy : 'auto';
   const opts = `<option value="auto"${cur === 'auto' ? ' selected' : ''}>自动识别（${esc(a.detected === '其他' ? '未匹配→其他' : a.detected)}）</option>` +
     HOLD_STRATS.map(k => `<option value="${k}"${cur === k ? ' selected' : ''}>${k}</option>`).join('');
@@ -2007,6 +2081,7 @@ async function loadData() {
     $('date-badge').textContent = genBadgeText();
     loadIndustryMap();
     loadReview();
+    loadEvents();
     renderPick();
     if ($('page-search').classList.contains('active')) doSearch();
     if ($('page-watch').classList.contains('active')) renderWatch();
