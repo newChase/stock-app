@@ -271,6 +271,16 @@ function evalBreakout(dk){
 // 主线突破：−6% 硬止损，不设固定止盈（用 3R 参考，回测平均赢家 +19%）
 const PLAN_KEYS = ['B1', 'B2', 'B3', '砖型图', '单针下20', '主线突破'];
 const PLAN_RR = { B1: 3, B2: 2, B3: 2, 砖型图: 1.5, 单针下20: 1.5, 主线突破: 3 };
+// 评分挂钩：B1/B2/B3 评分 80~89 目标盈亏比 +0.5R，≥90 +1R（评分越高，目标盈亏比越高）
+function planRR(key, score) {
+  const base = PLAN_RR[key];
+  if (base == null) return null;
+  if ((key === 'B1' || key === 'B2' || key === 'B3') && score != null) {
+    if (score >= 90) return base + 1;
+    if (score >= 80) return base + 0.5;
+  }
+  return base;
+}
 function findB2Bar(bars) {
   for (let i = bars.length - 2; i >= Math.max(1, bars.length - 9); i--) {
     const chg = (bars[i].close - bars[i - 1].close) / bars[i - 1].close * 100;
@@ -278,7 +288,7 @@ function findB2Bar(bars) {
   }
   return null;
 }
-function calcTradePlan(bars, key) {
+function calcTradePlan(bars, key, score) {
   if (!bars || bars.length < 2) return null;
   const n = bars.length, t = bars[n - 1], buy = t.close;
   if (!(buy > 0)) return null;
@@ -295,7 +305,7 @@ function calcTradePlan(bars, key) {
   stop = +stop.toFixed(2);
   if (altStop != null) { altStop = +altStop.toFixed(2); if (altStop >= buy) altStop = null; }
   const risk = buy - stop;
-  const rr = PLAN_RR[key] != null ? PLAN_RR[key] : null;
+  const rr = planRR(key, score);
   let target = null;
   if (key === '砖型图') target = +Math.max(buy * 1.05, buy + 1.5 * risk).toFixed(2);
   else if (rr) target = +(buy + rr * risk).toFixed(2);
@@ -760,4 +770,4 @@ function shapeSimilarity(a, b) {
   return Math.round(1000 * Math.max(0, Math.min(1, sim))) / 1000;
 }
 
-if (typeof module !== 'undefined') module.exports = { scoreStock, evalBreakout, BREAKOUT, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, detectAuxPatterns, calcTradePlan, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };
+if (typeof module !== 'undefined') module.exports = { scoreStock, evalBreakout, BREAKOUT, macdSignals, calcMACD, turnoverRisk, TURN, fundAdjust, FUND, amvAdjust, AMV_ADJ, detectDistribution, DIST, detectAuxPatterns, calcTradePlan, planRR, PLAN_KEYS, PLAN_RR, findB2Bar, shapeSignature, encodeShape, decodeShape, shapeSimilarity };

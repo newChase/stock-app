@@ -194,7 +194,7 @@ for (const r of results) {
   // 各策略止损价 / 止盈价（与详情页交易计划共用 calcTradePlan；K线先取两位小数与列表图表一致）
   const barsP = r.dk.slice(-60).map(d => ({ date: d.date, open: r2(d.open), high: r2(d.high), low: r2(d.low), close: r2(d.close) }));
   row.sl = PLAN_KEYS.map(k => { const p = calcTradePlan(barsP, k); return p ? p.stop : null; });
-  row.tg = PLAN_KEYS.map(k => { const p = calcTradePlan(barsP, k); return p && p.target != null ? p.target : null; });
+  row.tg = PLAN_KEYS.map((k, i) => { const p = calcTradePlan(barsP, k, row.s[i]); return p && p.target != null ? p.target : null; });
   stocks.push(row);
   // 图表用日K：[[日期索引, 开, 高, 低, 收, 量(手)], ...]
   kfiles.push([r.code, JSON.stringify({ c: r.code, b: r.dk.map(d => [dateIdx.get(d.date), r2(d.open), r2(d.high), r2(d.low), r2(d.close), Math.round(d.vol)]) })]);

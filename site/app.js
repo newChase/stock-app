@@ -245,9 +245,12 @@ function itemHtml(r, sc, label) {
   const fu = (typeof fundAdjust === 'function') ? fundAdjust(r) : { tags: [] };
   // 止损价 / 止盈价（按当前列表所选策略；scan/flow 写入 r.sl / r.tg 数组）
   const ki = KEYS.indexOf(label);
-  const sl = (r.sl && ki >= 0) ? r.sl[ki] : null, tg = (r.tg && ki >= 0) ? r.tg[ki] : null;
-  const planLine = (sl != null && tg != null && r.p > 0)
-    ? `<div class="ri-plan">止损 <span class="plan-bad">¥${sl.toFixed(2)}</span>（${((sl / r.p - 1) * 100).toFixed(1).replace('-', '−')}%）　止盈 <span class="plan-ok">¥${tg.toFixed(2)}</span>（+${((tg / r.p - 1) * 100).toFixed(1)}%）</div>` : '';
+  const sl = (r.sl && ki >= 0) ? r.sl[ki] : null, tgBase = (r.tg && ki >= 0) ? r.tg[ki] : null;
+  const planScore = (r.s && ki >= 0) ? r.s[ki] : null;
+  const planRr = (sl != null && typeof planRR === 'function') ? planRR(label, planScore) : null;
+  const tgUse = (sl != null && r.p > 0 && planRr != null) ? +((label === '砖型图' ? Math.max(r.p * 1.05, r.p + 1.5 * (r.p - sl)) : r.p + planRr * (r.p - sl))).toFixed(2) : tgBase;
+  const planLine = (sl != null && tgUse != null && r.p > 0)
+    ? `<div class="ri-plan">买点 <span>¥${r.p.toFixed(2)}</span>　止损 <span class="plan-bad">¥${sl.toFixed(2)}</span>（${((sl / r.p - 1) * 100).toFixed(1).replace('-', '−')}%）　止盈 <span class="plan-ok">¥${tgUse.toFixed(2)}</span>（+${((tgUse / r.p - 1) * 100).toFixed(1)}%）${planRr != null ? `　盈亏比 <b>${planRr}:1</b>` : ''}</div>` : '';
   const distTag = r.dh ? `<span class="tag r">主力出货·否决</span>` : (r.dm ? `<span class="tag r">出货警告 −${r.dm * 30}</span>` : '');
   const extraTags = distTag + (pen ? `<span class="tag r">踩坑相似 打分−${pen.pen}</span>` : '') +
     tr.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
@@ -1192,22 +1195,23 @@ window.addEventListener('resize', () => { if (kState && $('detail-sheet').classL
 
 // ===== 交易计划：止损价 / 目标价 / 仓位（依据策略 md 中的止损与盈亏比规则） =====
 const PLAN_RULES = [
-  { key: 'B1', hold: '波段持有（数日~数周）', rr: 3, stopType: '今日K线最低价（最严格）', note: '预期盈亏比≥3:1才值得参与；跌破止损无条件离场。B1是低吸买点，若次日高开追高，止损距离会变大，应重新评估。' },
-  { key: 'B2', hold: '波段持有', rr: 2, stopType: 'N型结构低点（约5%，这里用近10日最低价近似）', note: 'B2 = B1 买点的次日、当天阳线涨幅 ≥3.8%。按策略规则不设B2阳线最低点为止损；买入后 2 个交易日内不涨即买点失效（先卖 50%，第 3 天还不涨全卖），跌破结构低点说明形态失败、全卖。' },
-  { key: 'B3', hold: '趋势持有，不破止损不走', rr: 2, stopType: 'B3阳线最低价；备选为B2大阳线中间值', note: 'B3 规则本身不设固定止盈：不破止损一直拿，涨了后出现放量阴线减仓50%；这里按 2R 给出参考止盈价。' },
-  { key: '砖型图', hold: '4-6个交易日', rr: 1.5, stopType: '今日K线最低价；2日不涨就走', note: '脱离成本区5%以上止盈，最多持4-6天，不恋战。' },
-  { key: '单针下20', hold: '1-3个交易日', rr: 1.5, stopType: '跌破今日最低价即偷袭失败', note: '超短线，失败立刻离场；大盘或个股放量下跌时不要用此策略。' },
-  { key: '主线突破', hold: '趋势持有（回测均持约18天，最长120天）', rr: 3, stopType: '买入价下方6%（按次日实际成交价计算；次日高开>5%放弃）', note: '来自牛人“欧奈尔杯柄”+2025~2026主板回测：60日新高 + 前60日振幅≤45% + 量≥1.5×20日均量 + 收盘>MA60且MA60 20日上行 + AMV5日≥0。买入价下方6%硬止损；收盘连续3个交易日跌破MA20，次日开盘卖出；不补仓摊平，浮盈且再次突破新平台最多加1次。回测胜率约33%、盈亏比3.63，靠少数大赢家赚钱，必须严格执行止损；不套用J≥70追高过滤。' },
+  { key: 'B1', hold: '2~3个交易日（不涨就走）', rr: 3, stopType: '今日K线最低价（最严格）', sellText: '第2天观察，第3天尾盘不涨就卖；已盈利可上移止损，按止盈/止损管理', note: 'B1 是低吸买点：参考买点=选出日收盘价，次日高开不追，按实际成交价重算止损止盈。评分<80 基准 3:1；80~89 分 3.5:1；≥90 分 4:1。跌破止损无条件离场；若次日高开追高，止损距离变大，应重新评估。' },
+  { key: 'B2', hold: '2个交易日（第2天尾盘不涨就卖）', rr: 2, stopType: 'N型结构低点（近10日最低价近似）', sellText: '第2天尾盘不涨就卖；最迟第3天清仓；跌破结构低点说明形态失败、全卖', note: 'B2 = B1 买点的次日、当天阳线涨幅 ≥3.8%。参考买点=选出日收盘价（尾盘确认），次日高开不追、按实际成交价重算。评分<80 基准 2:1；80~89 分 2.5:1；≥90 分 3:1。' },
+  { key: 'B3', hold: '次日尾盘不涨就卖（T+1）', rr: 2, stopType: 'B3阳线最低价；备选为B2大阳线中间值', sellText: '买入后第1个可卖日（次日）尾盘不涨就卖；已盈利可按止损/目标持有，出现放量阴线减仓50%', note: 'B3 评分<80 基准 2:1；80~89 分 2.5:1；≥90 分 3:1（参考位）。交易纪律：次日尾盘不涨先卖；已盈利可上移止损、按目标价或放量阴线减仓管理；跌破止损坚决走。' },
+  { key: '砖型图', hold: '4-6个交易日', rr: 1.5, stopType: '今日K线最低价；2日不涨就走', sellText: '2日不涨就走；脱离成本区5%以上止盈，最多持4-6天，不恋战', note: '脱离成本区5%以上止盈，最多持4-6天，不恋战。' },
+  { key: '单针下20', hold: '1-3个交易日', rr: 1.5, stopType: '跌破今日最低价即偷袭失败', sellText: '1~3天超短线，不涨就走；跌破今日最低价即失败离场', note: '超短线，失败立刻离场；大盘或个股放量下跌时不要用此策略。' },
+  { key: '主线突破', hold: '趋势持有（回测均持约18天，最长120天）', rr: 3, stopType: '买入价下方6%（按次日实际成交价计算；次日高开>5%放弃）', sellText: '收盘连续3日跌破MA20 → 次日开盘卖；−6%硬止损；最长持有120个交易日', note: '来自牛人“欧奈尔杯柄”+2025~2026主板回测：60日新高 + 前60日振幅≤45% + 量≥1.5×20日均量 + 收盘>MA60且MA60 20日上行 + AMV5日≥0。买入价下方6%硬止损；收盘连续3个交易日跌破MA20，次日开盘卖出；不补仓摊平，浮盈且再次突破新平台最多加1次。回测胜率约33%、盈亏比3.63，靠少数大赢家赚钱，必须严格执行止损；不套用J≥70追高过滤。' },
 ];
 let planIdx = -1;
 
 // 止损价 / 止盈价核心计算在 scorer.js → calcTradePlan(bars, key)（选股列表的 sl/tg 字段也由它生成）
 function computePlan(i, capital) {
   const bars = kState && kState.day;
-  const base = calcTradePlan(bars, PLAN_RULES[i].key);
+  const score = currentDetail && currentDetail.s ? currentDetail.s[i] : null;
+  const base = calcTradePlan(bars, PLAN_RULES[i].key, score);
   if (!base) return null;
   const rule = PLAN_RULES[i];
-  const { buy, stop, altStop, altLabel, risk, riskPct, target } = base;
+  const { buy, stop, altStop, altLabel, risk, riskPct, target, rr } = base;
   // 仓位：单笔最大亏损 = 总资金×2%；单票市值 ≤ 总资金×30%；按 100 股整数倍
   const maxRisk = capital * 0.02;
   let shares = Math.floor(maxRisk / risk / 100) * 100;
@@ -1216,7 +1220,7 @@ function computePlan(i, capital) {
   if (cappedBy) shares = capShares;
   if (shares < 100) shares = 0;
   return {
-    rule, buy, stop, altStop, altLabel, risk, riskPct, target,
+    rule, buy, stop, altStop, altLabel, risk, riskPct, target, rr, score,
     shares, cappedBy, amount: shares * buy, posPct: capital > 0 ? shares * buy / capital * 100 : 0,
     maxLoss: shares * risk, maxLossPct: capital > 0 ? shares * risk / capital * 100 : 0,
   };
@@ -1244,20 +1248,35 @@ function renderPlanCard() {
   if (r.l && r.l < 240) warns.push(`⚠ 次新股（上市约 ${r.l} 个交易日），波动大、无历史参照`);
   if (r.st) warns.push('⚠ ST / *ST 股票，退市与流动性风险高');
   if (r.s[planIdx] < 50) warns.push('⚠ 该策略当前得分低于 50，以下价位仅作规则参考，不构成买入信号');
+  const b123 = ['B1', 'B2', 'B3'].map(k => {
+    const i = KEYS.indexOf(k);
+    const bp = calcTradePlan(kState.day, k, r.s[i]);
+    if (!bp || bp.target == null) return '';
+    const rule = PLAN_RULES[i];
+    const rrTag = bp.rr > rule.rr ? `<span class="tag r" style="font-size:10px">高盈亏比</span>` : '';
+    const tPct = (bp.target / bp.buy - 1) * 100, sPct = (bp.stop / bp.buy - 1) * 100;
+    return `<div class="plan-sum${i === planIdx ? ' on' : ''}" onclick="selectPlan(${i})">
+      <div class="plan-sum-h"><b>${k} ${r.s[i]} 分</b> ${rrTag}<span class="plan-sum-rr">买点 ¥${bp.buy.toFixed(2)} · 止损 ¥${bp.stop.toFixed(2)}（${sPct.toFixed(1)}%）· 止盈 ¥${bp.target.toFixed(2)}（+${tPct.toFixed(1)}%）· <b>盈亏比 ${bp.rr}:1</b></span></div>
+      <div class="plan-sum-sell">卖点：${esc(rule.sellText || rule.hold)}</div>
+    </div>`;
+  }).join('');
   box.innerHTML = `<div class="card" style="margin:0 0 12px">
-    <h3 style="display:flex;align-items:center;gap:8px">交易计划 · 止损与仓位
+    <h3 style="display:flex;align-items:center;gap:8px">交易计划 · 买点/卖点/止损/止盈
       <span style="margin-left:auto;display:flex;align-items:center;gap:4px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted);font-size:11px">总资金 ¥<input class="plan-cap" type="number" inputmode="numeric" min="1000" step="10000" value="${capital}" onchange="setCapital(this.value)"></span>
     </h3>
     <div class="plan-chips">${chips}</div>
     ${warns.length ? `<div class="plan-warn" style="margin-bottom:6px">${warns.join('<br>')}</div>` : ''}
-    <div class="detail-row"><span class="detail-key">参考买入价（今收）</span><span class="detail-val">¥${p.buy.toFixed(2)}</span></div>
+    <div class="detail-row"><span class="detail-key">买点（参考买入价，选出日收盘）</span><span class="detail-val">¥${p.buy.toFixed(2)}</span></div>
+    <div class="detail-row"><span class="detail-key">卖点（时间纪律）</span><span class="detail-val" style="font-weight:500;font-size:12px">${esc(p.rule.sellText || p.rule.hold)}</span></div>
     <div class="detail-row"><span class="detail-key">止损价</span><span class="detail-val plan-bad">¥${p.stop.toFixed(2)}（−${p.riskPct.toFixed(1)}%）</span></div>
     <div class="detail-row"><span class="detail-key">止损依据</span><span class="detail-val" style="font-weight:400;font-size:12px">${p.rule.stopType}</span></div>
     ${p.altStop != null ? `<div class="detail-row"><span class="detail-key">备选止损 · ${p.altLabel}</span><span class="detail-val">¥${p.altStop.toFixed(2)}（−${((p.buy - p.altStop) / p.buy * 100).toFixed(1)}%）</span></div>` : ''}
-    <div class="detail-row"><span class="detail-key">止盈价（目标价）</span><span class="detail-val">${p.target != null ? `<span class="plan-ok">¥${p.target.toFixed(2)}（+${((p.target / p.buy - 1) * 100).toFixed(1)}%）</span>　盈亏比 ${p.rule.rr}:1${(p.rule.key === 'B3' || p.rule.key === '主线突破') ? '（参考位）' : ''}` : '不设固定止盈，不破止损持有'}</span></div>
+    <div class="detail-row"><span class="detail-key">止盈价（目标价）</span><span class="detail-val">${p.target != null ? `<span class="plan-ok">¥${p.target.toFixed(2)}（+${((p.target / p.buy - 1) * 100).toFixed(1)}%）</span>　盈亏比 <b>${p.rr}:1</b>${p.score != null && (p.rule.key === 'B1' || p.rule.key === 'B2' || p.rule.key === 'B3') ? `　<span style="font-size:11px;color:var(--muted)">评分 ${p.score} 挂钩</span>` : ''}${(p.rule.key === 'B3' || p.rule.key === '主线突破') ? '（参考位）' : ''}` : '不设固定止盈，不破止损持有'}</span></div>
+    <div class="detail-row"><span class="detail-key">目标盈亏比规则</span><span class="detail-val" style="font-weight:400;font-size:12px">${p.rule.key === 'B1' || p.rule.key === 'B2' || p.rule.key === 'B3' ? `B1 基准 3:1（80~89 分 3.5:1 / ≥90 分 4:1）；B2、B3 基准 2:1（80~89 分 2.5:1 / ≥90 分 3:1）` : `固定 ${p.rule.rr}:1`}</span></div>
     <div class="detail-row"><span class="detail-key">建议持有</span><span class="detail-val">${p.rule.hold}</span></div>
     <div class="detail-row"><span class="detail-key">建议仓位（单笔风险≤总资金2%）</span><span class="detail-val">${p.shares > 0 ? `${p.shares} 股 ≈ ¥${Math.round(p.amount).toLocaleString()}（占总资金 ${p.posPct.toFixed(1)}%）` : '资金不足，按规则 1 手也无法买入'}</span></div>
     <div class="detail-row"><span class="detail-key">触发止损最大亏损</span><span class="detail-val">${p.shares > 0 ? `约 ¥${Math.round(p.maxLoss).toLocaleString()}（总资金 ${p.maxLossPct.toFixed(2)}%）` : '—'}</span></div>
+    ${b123 ? `<div style="margin-top:10px;font-size:11px;color:var(--muted);margin-bottom:4px">B1 / B2 / B3 计划一览（点任一行切换上方明细；评分越高目标盈亏比越高）</div><div class="plan-sum-list">${b123}</div>` : ''}
     <div class="plan-note">${p.cappedBy ? '仓位已按"单票不超过总资金30%"封顶，而非2%风险上限。' : ''}${p.rule.note}</div>
   </div>`;
 }
@@ -1583,6 +1602,12 @@ const HOLD_PLANS = {
   主线突破: { label: '趋势持有（最长120个交易日）', deadlineAfter: null, timeText: '收盘连续3日跌破MA20 → 次日开盘卖；−6%硬止损', stopText: '买入价下方6%', rr: 3 },
   其他: { label: '2~3个交易日（通用）', deadlineAfter: 2, timeText: '第3天尾盘不涨就卖；严格止损', stopText: '成本价下方5%', rr: 2 },
 };
+function holdPlanRR(code, strat) {
+  if (!(strat === 'B1' || strat === 'B2' || strat === 'B3')) return null;
+  const r = DATA && DATA.stocks && DATA.stocks.find(x => x.c === code);
+  const i = KEYS.indexOf(strat);
+  return (typeof planRR === 'function') ? planRR(strat, r && i >= 0 ? r.s[i] : null) : null;
+}
 function saveHoldings() { try { localStorage.setItem(HOLD_KEY, JSON.stringify(HOLDINGS)); } catch { /* ignore */ } }
 function holdById(id) { return HOLDINGS.find(h => h.id === id); }
 function isEtfHolding(code, name) { return /^(5|1[5-9])/.test(code) || /ETF|LOF|转债|逆回购/i.test(name || ''); }
@@ -1697,21 +1722,22 @@ async function computeHoldingAdvice(h) {
 
   const buyIdx = bars ? findBuyIdx(bars, h.buyDate) : -1;
   const buyBar = buyIdx >= 0 ? bars[buyIdx] : null;
+  const dynRr = holdPlanRR(h.code, strat);
   let stop = null, target = null;
   if (strat === '主线突破') { stop = cost * 0.94; target = cost + 3 * (cost - stop); }
   else if (strat === 'B2') {
     const lows = buyIdx >= 0 ? bars.slice(Math.max(0, buyIdx - 9), buyIdx + 1).map(b => b.low) : [];
     let s = lows.length ? Math.min(...lows) : null; if (s == null || !(s < cost)) s = cost * 0.95;
-    stop = s; target = cost + 2 * (cost - stop);
+    stop = s; target = cost + (dynRr || 2) * (cost - stop);
   } else {
     const low = buyBar && buyBar.low < cost ? buyBar.low : null;
-    if (strat === 'B3') { stop = low != null ? low : cost * 0.95; target = cost + 2 * (cost - stop); }
-    else if (strat === 'B1') { stop = low != null ? low : cost * 0.95; target = cost + 3 * (cost - stop); }
+    if (strat === 'B3') { stop = low != null ? low : cost * 0.95; target = cost + (dynRr || 2) * (cost - stop); }
+    else if (strat === 'B1') { stop = low != null ? low : cost * 0.95; target = cost + (dynRr || 3) * (cost - stop); }
     else if (strat === '砖型图') { stop = low != null ? low : cost * 0.97; target = Math.max(cost * 1.05, cost + 1.5 * (cost - stop)); }
     else if (strat === '单针下20') { stop = low != null ? low : cost * 0.97; target = cost + 1.5 * (cost - stop); }
     else { stop = cost * 0.95; target = cost + 2 * (cost - stop); }
   }
-  base.stop = stop; base.target = target;
+  base.stop = stop; base.target = target; base.rr = dynRr || plan.rr;
   const stopPct = cost > 0 ? (stop / cost - 1) * 100 : 0, targetPct = cost > 0 ? (target / cost - 1) * 100 : 0;
   base.stopPct = stopPct; base.targetPct = targetPct;
 
@@ -1803,7 +1829,7 @@ function holdCardHtml(a, h) {
       <span style="float:right;font-weight:700;color:${pnlCol}">${pnlTxt}</span></div>
     <div class="detail-row" style="margin-top:8px"><span class="detail-key">策略</span><span class="detail-val">${esc(a.strat)}${h && h.strategy === 'auto' ? ' <span style="font-size:10px;color:var(--muted)">自动识别</span>' : ' <span style="font-size:10px;color:var(--muted)">手动指定</span>'}</span></div>
     <div class="detail-row"><span class="detail-key">止损价（${esc(a.plan.stopText)}）</span><span class="detail-val plan-bad">¥${a.stop.toFixed(2)}（${a.stopPct.toFixed(1)}%）</span></div>
-    <div class="detail-row"><span class="detail-key">目标价（${a.plan.rr}R 参考）</span><span class="detail-val plan-ok">¥${a.target.toFixed(2)}（+${a.targetPct.toFixed(1)}%）</span></div>
+    <div class="detail-row"><span class="detail-key">目标价（${a.rr || a.plan.rr}R 参考${a.strat === 'B1' || a.strat === 'B2' || a.strat === 'B3' ? ' · 评分挂钩' : ''}）</span><span class="detail-val plan-ok">¥${a.target.toFixed(2)}（+${a.targetPct.toFixed(1)}%）</span></div>
     <div class="detail-row"><span class="detail-key">卖出时间</span><span class="detail-val" style="font-weight:500;font-size:12px">${esc(a.plan.label)}${planWhere}</span></div>
     <div class="detail-row"><span class="detail-key">退出规则</span><span class="detail-val" style="font-weight:400;font-size:12px">${esc(a.plan.timeText)}</span></div>
     ${a.barsErr ? `<div class="h-alert yellow">K线加载失败，止损按通用规则估算；策略请手动指定</div>` : ''}

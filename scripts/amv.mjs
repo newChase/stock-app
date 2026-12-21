@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
-const { amvAdjust } = require(path.join(ROOT, 'site', 'scorer.js'));
+const { amvAdjust, planRR } = require(path.join(ROOT, 'site', 'scorer.js'));
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : def; };
 const DATA_FILE = path.resolve(arg('--data', path.join(ROOT, 'site', 'data.json')));
 const KLINE_DIR = path.resolve(arg('--kline', path.join(ROOT, 'site', 'kline')));
@@ -190,6 +190,16 @@ for (const r of d.stocks) {
         : ['AMV 5日 ' + (a5 > 0 ? '+' : '') + a5.toFixed(2) + '% ≥0（环境符合，不额外加减分）', 0]);
       d.details[r.c]['主线突破'] = kept;
     }
+  }
+  // 评分挂钩止盈价：评分 80~89 +0.5R、≥90 +1R（仅 B1/B2/B3）；基础分已含换手/资金/筹码/活跃市值调整
+  if (Array.isArray(r.sl) && r.p > 0) {
+    r.tg = keysN.map((k, i) => {
+      if (r.sl[i] == null) return null;
+      const risk = r.p - r.sl[i]; if (!(risk > 0)) return null;
+      const rr = planRR(k, r.s[i]);
+      if (k === '砖型图') return +Math.max(r.p * 1.05, r.p + 1.5 * risk).toFixed(2);
+      return rr != null ? +(r.p + rr * risk).toFixed(2) : null;
+    });
   }
   if (avGen) { avN++; avDist[avGen] = (avDist[avGen] || 0) + 1; }
 }
