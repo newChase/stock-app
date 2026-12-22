@@ -361,7 +361,13 @@ function renderSeg() {
   $('pick-seg').innerHTML = [-1, ...KEYS.map((_, i) => i)].map(i =>
     `<button class="btn btn-sm ${curStrat === i ? 'btn-primary' : 'btn-ghost'}" onclick="setStrat(${i})">${i < 0 ? '综合' : KEYS[i]}</button>`).join('');
 }
-function setStrat(i) { curStrat = i; pickLimit = 50; renderSeg(); renderPick(); $('page-pick').scrollTop = 0; }
+function high80Text() { return curStrat < 0 ? '仅任一策略≥80' : `仅${KEYS[curStrat]}≥80`; }
+function syncHigh80Label() {
+  const txt = $('lbl-high80-txt'), lbl = $('lbl-high80');
+  if (txt) txt.textContent = high80Text();
+  if (lbl) lbl.title = curStrat < 0 ? '个人账本：任一策略≥80才显示' : `只显示当前策略（${KEYS[curStrat]}）≥80 的股票；导出也按当前筛选结果`;
+}
+function setStrat(i) { curStrat = i; pickLimit = 50; renderSeg(); syncHigh80Label(); renderPick(); $('page-pick').scrollTop = 0; }
 
 function filtered() {
   if (!DATA) return [];
@@ -405,7 +411,8 @@ function filtered() {
     (noJ70 && failJ70(r)) ||
     amvWeakBlock ||
     !flowOk(r) || !chipOk(r);
-  const passedScore = DATA.stocks.filter(r => (highOnly ? Math.max(...r.s) >= 80 : scoreOf(r) >= min) && (!onlyWeek || r.w === 2));
+  const highOk = r => curStrat < 0 ? Math.max(...r.s) >= 80 : scoreOf(r) >= 80;
+  const passedScore = DATA.stocks.filter(r => (highOnly ? highOk(r) : scoreOf(r) >= min) && (!onlyWeek || r.w === 2));
   const list = passedScore.filter(r => !fails(r));
   const drop = { st: 0, new: 0, zt: 0, amt: 0, low: 0, fv: 0, turn: 0, dist: 0, event: 0, main: 0, dive: 0, j70: 0, amv: 0, flow: 0, chip: 0 };
   for (const r of passedScore) {
@@ -435,6 +442,7 @@ function renderPick() {
   if (amvBox) amvBox.innerHTML = discAmvHtml();
   const tipBox = $('open-tip');
   if (tipBox) tipBox.innerHTML = openTipHtml();
+  syncHigh80Label();
   if (!DATA) { el.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">正在加载全市场评分…</div></div>`; return; }
   const list = filtered();
   const d = list._drop || {};
@@ -443,7 +451,7 @@ function renderPick() {
   const macroGate = $('f-macro') && $('f-macro').checked;
   const macroBlock = !!(macroGate && ms && ms.active.length);
   const actDisc = [
-    ($('f-high80') && $('f-high80').checked) && '仅任一策略≥80',
+    ($('f-high80') && $('f-high80').checked) && high80Text(),
     ($('f-dive') && $('f-dive').checked) && '不接飞刀',
     ($('f-j70') && $('f-j70').checked) && '排除J≥70',
     ($('f-amv') && $('f-amv').checked) && 'AMV5日<0不出手',
@@ -468,6 +476,109 @@ function renderPick() {
   scanSyncLabel();
 }
 function showMore() { pickLimit += 50; renderPick(); }
+
+// ===== 选股结果导出（仅股票代码+名称） =====
+function pickExportRows() {
+  if (!DATA) { alert('数据尚未加载完成，请稍后再试'); return null; }
+  const ms = macroInfo();
+  const macroGate = $('f-macro') && $('f-macro').checked;
+  if (macroGate && ms && ms.active.length) {
+    alert('当前处于宏观避险期，已暂停出票；取消「避险期暂停出手」后再导出');
+    return null;
+  }
+  const rows = filtered().map(r => ({ c: r.c, n: r.n }));
+  if (!rows.length) { alert('当前筛选结果为空，没有可导出的股票'); return null; }
+  return rows;
+}
+function pickExportTitle(rows) {
+  const s = curStrat < 0 ? '综合' : KEYS[curStrat];
+  const h = ($('f-high80') && $('f-high80').checked) ? ' ≥80' : '';
+  return `${s}${h} · ${DATA.date} · ${rows.length}只`;
+}
+function pickExportName(ext, rows) {
+  const s = curStrat < 0 ? '综合' : KEYS[curStrat];
+  const h = ($('f-high80') && $('f-high80').checked) ? '_high80' : '';
+  return `CCStock_${s}${h}_${DATA.date}_${rows.length}只.${ext}`;
+}
+function exportPickText() {
+  const rows = pickExportRows(); if (!rows) return;
+  const text = rows.map(x => `${x.c} ${x.n}`).join('\n') + '\n';
+  ensureExportModal();
+  document.getElementById('export-title').textContent = pickExportTitle(rows) + ' · 文本导出（代码+名称）';
+  const body = document.getElementById('export-body'); body.innerHTML = '';
+  const ta = document.createElement('textarea');
+  ta.className = 'export-textarea'; ta.readOnly = true; ta.value = text;
+  body.appendChild(ta);
+  const foot = document.getElementById('export-foot'); foot.innerHTML = '';
+  const copyBtn = document.createElement('button'); copyBtn.className = 'btn btn-primary btn-sm'; copyBtn.textContent = '复制文本';
+  copyBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) { ta.focus(); ta.select(); try { document.execCommand('copy'); } catch (_) {} }
+    copyBtn.textContent = '已复制 ✓';
+    setTimeout(() => { copyBtn.textContent = '复制文本'; }, 1800);
+  };
+  const dlBtn = document.createElement('button'); dlBtn.className = 'btn btn-ghost btn-sm'; dlBtn.textContent = '下载 .txt';
+  dlBtn.onclick = () => triggerDownload(new Blob([text], { type: 'text/plain;charset=utf-8' }), pickExportName('txt', rows));
+  const hint = document.createElement('span'); hint.className = 'export-hint'; hint.textContent = `共 ${rows.length} 只 · 仅导出股票代码和名称`;
+  foot.append(copyBtn, dlBtn, hint);
+}
+function exportPickImage() {
+  const rows = pickExportRows(); if (!rows) return;
+  try {
+    const W = 900, PAD = 44, CW = W - PAD * 2;
+    const FONT = "'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif";
+    const BG = '#0d1117', TEXT = '#e6edf3', NAME = '#c9d1d9', ACCENT = '#58a6ff';
+    const n = rows.length;
+    const cols = n <= 60 ? 2 : (n <= 200 ? 3 : 4);
+    const fs = n <= 60 ? 24 : (n <= 200 ? 22 : 20);
+    const rowH = n <= 60 ? 40 : (n <= 200 ? 36 : 32);
+    const codeW = Math.round(fs * 4.4);
+    const gap = 22;
+    const colW = (CW - gap * (cols - 1)) / cols;
+    const rowsPerCol = Math.ceil(n / cols);
+    const TOPS = 44, TITLE_H = 76;
+    const H = Math.ceil(TOPS + TITLE_H + rowsPerCol * rowH + TOPS * 0.6);
+    const scale = Math.max(0.5, Math.min(2, 14e6 / (W * H), 8000 / H));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(W * scale); canvas.height = Math.round(H * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = ACCENT; ctx.fillRect(PAD, 16, 90, 5);
+    ctx.textBaseline = 'top';
+    ctx.font = 'bold 30px ' + FONT; ctx.fillStyle = ACCENT;
+    ctx.fillText(pickExportTitle(rows), PAD, 40);
+    for (let i = 0; i < n; i++) {
+      const col = Math.floor(i / rowsPerCol), row = i % rowsPerCol;
+      const x = PAD + col * (colW + gap);
+      const y = TOPS + TITLE_H + row * rowH;
+      ctx.font = 'bold ' + fs + 'px ' + FONT; ctx.fillStyle = TEXT;
+      ctx.fillText(rows[i].c, x, y);
+      ctx.font = fs + 'px ' + FONT; ctx.fillStyle = NAME;
+      ctx.fillText(rows[i].n, x + codeW, y, Math.max(40, colW - codeW - 2));
+    }
+    const done = blob => {
+      if (!blob) { alert('图片生成失败，请重试'); return; }
+      ensureExportModal();
+      document.getElementById('export-title').textContent = pickExportTitle(rows) + ' · 图片导出（代码+名称）';
+      const body = document.getElementById('export-body'); body.innerHTML = '';
+      if (exportObjUrl) { URL.revokeObjectURL(exportObjUrl); exportObjUrl = null; }
+      exportObjUrl = URL.createObjectURL(blob);
+      const img = document.createElement('img'); img.className = 'export-img'; img.src = exportObjUrl; img.alt = pickExportTitle(rows) + '导出图片';
+      body.appendChild(img);
+      const foot = document.getElementById('export-foot'); foot.innerHTML = '';
+      const dlBtn = document.createElement('button'); dlBtn.className = 'btn btn-primary btn-sm'; dlBtn.textContent = '下载图片';
+      const fname = pickExportName('png', rows);
+      dlBtn.onclick = () => triggerDownload(blob, fname);
+      const hint = document.createElement('span'); hint.className = 'export-hint'; hint.textContent = `共 ${rows.length} 只 · 手机上可长按图片保存到相册`;
+      foot.append(dlBtn, hint);
+    };
+    if (canvas.toBlob) canvas.toBlob(done, 'image/png');
+    else done(new Blob([canvas.toDataURL('image/png')], { type: 'image/png' }));
+  } catch (e) {
+    alert('导出图片失败：' + (e && e.message ? e.message : e));
+  }
+}
 
 // ===== 主板限定：沪市 60xxxx（600/601/603/605）+ 深市 00xxxx（000/001/002/003）；排除创业板 300/301、科创板 688/689 =====
 function isMainBoard(code) { return /^(60|00)/.test(code); }

@@ -208,6 +208,7 @@ tr:last-child td{border:none}
 .open-tip-body b{color:var(--text)}
 .open-tip-body div{margin-top:3px}
 .strat-actions{display:flex;gap:8px;justify-content:flex-end;padding:0 12px 4px}
+.pick-export{display:flex;gap:8px;justify-content:flex-end;padding:0 12px 6px}
 .export-mask{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:2000;display:flex;align-items:flex-start;justify-content:center;padding:20px 12px;overflow:auto}
 .export-box{background:var(--bg2);border:1px solid var(--border);border-radius:12px;max-width:600px;width:100%;max-height:92vh;display:flex;flex-direction:column;overflow:hidden}
 .export-hdr{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:14px}
@@ -278,7 +279,7 @@ tr:last-child td{border:none}
   <div id="market-card"></div>
   <div id="disc-amv"></div>
   <div class="row2 disc-row">
-    <label title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> 仅任一策略≥80</label>
+    <label id="lbl-high80" title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> <span id="lbl-high80-txt">仅任一策略≥80</span></label>
     <label title="剔除 J&lt;0 且当日下跌且放量（今量≥前20日均量1.5倍），或放量大阴线（阴线实体跌幅≥3%且放量1.5倍）；J&lt;0 但缩量/收涨不一律剔除"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（J&lt;0放量续跌/放量大阴线）</label>
     <label title="个人账本：J≥70 的买点波动大、易追高（主线突破不套用）"><input type="checkbox" id="f-j70" onchange="renderPick()"> 排除J≥70追高</label>
     <label title="个人账本：AMV 5日&lt;0 时买入平均收益为负"><input type="checkbox" id="f-amv" onchange="renderPick()"> AMV5日&lt;0不出手</label>
@@ -316,6 +317,10 @@ tr:last-child td{border:none}
     <label>筹码 <select id="f-chip" onchange="renderPick()"><option value="">不限</option><option value="pr">获利盘30-70%</option><option value="conc">筹码集中(90%集中度&lt;20)</option><option value="above">现价高于平均成本</option></select></label>
   </div>
   <div class="stat" id="stat"></div>
+  <div class="pick-export">
+    <button class="btn btn-ghost btn-sm" onclick="exportPickText()">📄 导出文本</button>
+    <button class="btn btn-ghost btn-sm" onclick="exportPickImage()">🖼 导出图片</button>
+  </div>
   <div id="pick-list"></div>
   <button class="btn btn-ghost more" id="more" style="display:none" onclick="showMore()">加载更多</button>
 </div>
@@ -671,7 +676,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '42';
+  var V = '43';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
