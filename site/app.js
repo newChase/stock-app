@@ -169,6 +169,19 @@ function macroCardHtml() {
     <div class="plan-note" style="margin-top:6px">避险窗口：美国CPI/PPI/非农/PCE（北京时间21:30公布）→ 公布当日尾盘前减仓、次日观察；美联储议息（凌晨03:00）→ 前一日至决议日；国内重要数据/会议→ 当日。关税/贸易/地缘突发当天不新开仓、不抄底；事件不改个股评分。</div>
   </div>`;
 }
+function openTipHtml() {
+  const ls = (typeof LESSONS !== 'undefined' && Array.isArray(LESSONS)) ? LESSONS : [];
+  const l = ls.find(x => x.id === '2026-12-23-opening-gap-down') || ls.find(x => /开盘被砸盘|低开应对/.test(x.title || ''));
+  if (!l) return '';
+  return `<details class="open-tip">
+    <summary>🚨 开盘被砸盘提醒 <span>低开&gt;3% + 板块弱 + 无承接 → 先兑现；15 分钟站不回均价线 → 减仓</span></summary>
+    <div class="open-tip-body">
+      <div><b>低开标尺</b>：0~2% 看均价线；2~3% 15 分钟站不回均价线减仓；3~5% 板块弱/反弹不过均价线优先卖；&gt;5% 高危不抄底；直砸跌停附近先风控。</div>
+      <div><b>更关键</b>：高位加速股更危险；板块集体低开可能共振修复，个股单独砸多是资金出逃；放量下跌/反弹无量/高点下移偏弱，缩量急跌+大单承接拉回均价线可能是洗盘；跌破前日低点/均价线/关键均线比跌幅更可靠；高开低走同理。</div>
+      <div><b>9:25–9:40 五问</b>：低开≤−3%？板块弱？5~15 分钟站回均价线？下跌放量+反弹无量？跌破前日低点/均线？低开不多但全天压均价线、反弹越来越弱也要卖。</div>
+    </div>
+  </details>`;
+}
 function macroHoldAlertHtml() {
   if (!MACRO) return '';
   const s = macroInfo(); if (!s) return '';
@@ -420,6 +433,8 @@ function renderPick() {
   const el = $('pick-list');
   const amvBox = $('disc-amv');
   if (amvBox) amvBox.innerHTML = discAmvHtml();
+  const tipBox = $('open-tip');
+  if (tipBox) tipBox.innerHTML = openTipHtml();
   if (!DATA) { el.innerHTML = `<div class="loader"><div class="spinner"></div><div style="color:var(--muted);font-size:13px">正在加载全市场评分…</div></div>`; return; }
   const list = filtered();
   const d = list._drop || {};

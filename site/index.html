@@ -201,6 +201,22 @@ tr:last-child td{border:none}
 .mkt-pill{flex:1;min-width:92px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:5px 7px;font-size:10px;line-height:1.5;color:var(--muted)}
 .mkt-pill b{display:block;font-size:14px}
 .mkt-h{display:inline-block;margin-right:6px;white-space:nowrap}
+.open-tip{margin:0 12px 8px;background:var(--bg2);border:1px solid rgba(245,158,11,.45);border-radius:10px;font-size:12px;color:var(--text)}
+.open-tip summary{padding:8px 10px;cursor:pointer;font-weight:600;line-height:1.5;list-style-position:inside}
+.open-tip summary span{font-weight:400;color:var(--muted);font-size:11px}
+.open-tip-body{padding:0 10px 8px;font-size:12px;line-height:1.65;color:var(--muted)}
+.open-tip-body b{color:var(--text)}
+.open-tip-body div{margin-top:3px}
+.strat-actions{display:flex;gap:8px;justify-content:flex-end;padding:0 12px 4px}
+.export-mask{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:2000;display:flex;align-items:flex-start;justify-content:center;padding:20px 12px;overflow:auto}
+.export-box{background:var(--bg2);border:1px solid var(--border);border-radius:12px;max-width:600px;width:100%;max-height:92vh;display:flex;flex-direction:column;overflow:hidden}
+.export-hdr{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:14px}
+.export-hdr b{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.export-body{padding:10px 12px;overflow:auto;flex:1}
+.export-textarea{width:100%;height:55vh;background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;line-height:1.6;resize:vertical}
+.export-img{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--border)}
+.export-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-top:1px solid var(--border)}
+.export-hint{font-size:11px;color:var(--muted);flex:1;min-width:120px}
 .disc-row{padding-top:0}
 .disc-row label{color:var(--text)}
 .disc-box{margin:0 12px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;font-size:12px;color:var(--muted)}
@@ -257,6 +273,7 @@ tr:last-child td{border:none}
     <button class="btn btn-primary btn-sm" id="scan-btn" onclick="triggerScan()">🔄 实时扫描全市场</button>
     <span class="scan-status" id="scan-status"></span>
   </div>
+  <div id="open-tip"></div>
   <div id="macro-card"></div>
   <div id="market-card"></div>
   <div id="disc-amv"></div>
@@ -314,6 +331,10 @@ tr:last-child td{border:none}
 <div class="page" id="page-strat">
   <div class="hdr"><h1>📚 策略详情</h1></div>
   <div class="seg" id="strat-tabs"></div>
+  <div class="strat-actions">
+    <button class="btn btn-ghost btn-sm" onclick="exportStratText()">📄 导出文本</button>
+    <button class="btn btn-ghost btn-sm" onclick="exportStratImage()">🖼 导出图片</button>
+  </div>
   <div id="strat-content"></div>
 </div>
 
@@ -438,6 +459,8 @@ const STRAT_DATA={
     ]},
 };
 
+let curStratKey='b1';
+
 function switchStrat(key, el){
   document.querySelectorAll('.strat-tab').forEach(b=>{b.classList.remove('btn-primary');b.classList.add('btn-ghost');});
   if(el){el.classList.remove('btn-ghost');el.classList.add('btn-primary');}
@@ -447,6 +470,7 @@ function switchStrat(key, el){
 function renderStrat(key){
   const data=STRAT_DATA[key];
   if(!data) return;
+  curStratKey=key;
   const el=document.getElementById('strat-content');
   el.innerHTML=`<div class="strat-section">
     <h2 style="color:${data.color}">${data.title}</h2>
@@ -459,6 +483,179 @@ function renderStrat(key){
         </table></div>`:''}
       </div>`).join('')}
   </div>`;
+}
+
+function stratTableLines(table){
+  const [hdr,...rows]=table||[];
+  const multi=hdr&&hdr.length>2;
+  const header=multi?hdr.join(' ｜ '):'';
+  const out=rows.map(row=>{
+    if(hdr&&hdr.length===2) return '· '+(row[0]??'')+'：'+row.slice(1).join(' ｜ ');
+    if(multi) return '· '+row.map((c,i)=>(hdr[i]?hdr[i]+'：':'')+c).join(' ｜ ');
+    return '· '+row.join(' ｜ ');
+  });
+  return {header,rows:out};
+}
+
+function stratToText(key){
+  const d=STRAT_DATA[key]; if(!d) return '';
+  const lines=[d.title,'A股选股助手 · 策略详情',''];
+  for(const s of d.sections){
+    lines.push('■ '+s.h);
+    if(s.p) lines.push(s.p);
+    if(s.table){
+      const t=stratTableLines(s.table);
+      if(t.header) lines.push(t.header);
+      lines.push(...t.rows);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim()+'\n';
+}
+
+function exportFilename(key, ext){
+  const d=STRAT_DATA[key]; const base=(d?d.title:'策略').replace(/[\\/:*?"<>|（）()\s]+/g,'_');
+  const now=new Date(); const pad=n=>String(n).padStart(2,'0');
+  return `CCStock_${base}_${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.${ext}`;
+}
+
+function triggerDownload(blob, name){
+  const u=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=u; a.download=name;
+  document.body.appendChild(a); a.click();
+  setTimeout(()=>{URL.revokeObjectURL(u); a.remove();},5000);
+}
+
+let exportObjUrl=null;
+function ensureExportModal(){
+  let m=document.getElementById('export-modal');
+  if(!m){
+    m=document.createElement('div'); m.id='export-modal'; m.className='export-mask';
+    m.innerHTML=`<div class="export-box">
+      <div class="export-hdr"><b id="export-title"></b><button class="btn btn-ghost btn-sm" onclick="closeExportModal()">关闭</button></div>
+      <div class="export-body" id="export-body"></div>
+      <div class="export-foot" id="export-foot"></div>
+    </div>`;
+    document.body.appendChild(m);
+    m.addEventListener('click',e=>{ if(e.target===m) closeExportModal(); });
+  }
+  return m;
+}
+function closeExportModal(){
+  const m=document.getElementById('export-modal'); if(m) m.remove();
+  if(exportObjUrl){ URL.revokeObjectURL(exportObjUrl); exportObjUrl=null; }
+}
+
+function exportStratText(){
+  const key=curStratKey, d=STRAT_DATA[key]; if(!d) return;
+  ensureExportModal();
+  const text=stratToText(key);
+  document.getElementById('export-title').textContent=d.title+' · 文本导出';
+  const body=document.getElementById('export-body'); body.innerHTML='';
+  const ta=document.createElement('textarea');
+  ta.className='export-textarea'; ta.readOnly=true; ta.value=text;
+  body.appendChild(ta);
+  const foot=document.getElementById('export-foot'); foot.innerHTML='';
+  const copyBtn=document.createElement('button'); copyBtn.className='btn btn-primary btn-sm'; copyBtn.textContent='复制文本';
+  copyBtn.onclick=async()=>{
+    try{ await navigator.clipboard.writeText(text); }
+    catch(e){ ta.focus(); ta.select(); try{ document.execCommand('copy'); }catch(_){} }
+    copyBtn.textContent='已复制 ✓';
+    setTimeout(()=>{ copyBtn.textContent='复制文本'; },1800);
+  };
+  const dlBtn=document.createElement('button'); dlBtn.className='btn btn-ghost btn-sm'; dlBtn.textContent='下载 .txt';
+  dlBtn.onclick=()=>triggerDownload(new Blob([text],{type:'text/plain;charset=utf-8'}),exportFilename(key,'txt'));
+  const hint=document.createElement('span'); hint.className='export-hint'; hint.textContent='可直接复制粘贴到微信/备忘录';
+  foot.append(copyBtn,dlBtn,hint);
+}
+
+function wrapCanvasText(ctx, text, maxW){
+  const out=[];
+  for(const para of String(text).split('\n')){
+    if(!para){ out.push(''); continue; }
+    let line='';
+    for(const ch of para){
+      const test=line+ch;
+      if(line && ctx.measureText(test).width>maxW){ out.push(line); line=ch; }
+      else line=test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function resolveCanvasColor(c){
+  if(c && c.indexOf('var(')===0){
+    const name=c.slice(4,-1).trim();
+    const v=getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v||'#58a6ff';
+  }
+  return c||'#58a6ff';
+}
+
+function exportStratImage(){
+  const key=curStratKey, d=STRAT_DATA[key]; if(!d) return;
+  try{
+    const W=900, PAD=44, CW=W-PAD*2;
+    const FONT="'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif";
+    const BG='#0d1117', CARD='#161b22', TEXT='#e6edf3', MUTED='#9aa4b2', ACCENT=resolveCanvasColor(d.color);
+    const meas=document.createElement('canvas').getContext('2d');
+    const items=[]; let y=PAD;
+    const add=(text, font, color, lineH, gapAfter, indent)=>{
+      meas.font=font;
+      const lines=wrapCanvasText(meas, text, CW-(indent||0));
+      items.push({y,lines,font,color,lineH,indent:indent||0});
+      y+=lines.length*lineH+gapAfter;
+    };
+    add(d.title, 'bold 40px '+FONT, ACCENT, 54, 8, 0);
+    const now=new Date(); const pad=n=>String(n).padStart(2,'0');
+    add(`A股选股助手 · 策略详情 · ${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`, '20px '+FONT, MUTED, 30, 26, 0);
+    for(const s of d.sections){
+      add('■ '+s.h, 'bold 28px '+FONT, TEXT, 40, 10, 0);
+      if(s.p) add(s.p, '23px '+FONT, '#c9d1d9', 35, 12, 0);
+      if(s.table){
+        const t=stratTableLines(s.table);
+        if(t.header) add(t.header, 'bold 20px '+FONT, MUTED, 30, 6, 6);
+        for(const line of t.rows) add(line, '21px '+FONT, '#c9d1d9', 32, 8, 6);
+        y+=10;
+      }
+    }
+    const H=Math.ceil(y+PAD);
+    let scale=Math.min(2, Math.sqrt(14e6/(W*H)));
+    if(H*scale>8000) scale=8000/H;
+    scale=Math.max(0.8, Math.min(scale, 2));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(W*scale); canvas.height=Math.round(H*scale);
+    const ctx=canvas.getContext('2d');
+    ctx.scale(scale,scale);
+    ctx.fillStyle=BG; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle=ACCENT; ctx.fillRect(PAD, 18, 90, 5);
+    ctx.textBaseline='top';
+    for(const it of items){
+      ctx.font=it.font; ctx.fillStyle=it.color;
+      it.lines.forEach((ln,i)=>ctx.fillText(ln, PAD+it.indent, it.y+i*it.lineH));
+    }
+    const done=blob=>{
+      if(!blob){ alert('图片生成失败，请重试'); return; }
+      ensureExportModal();
+      document.getElementById('export-title').textContent=d.title+' · 图片导出';
+      const body=document.getElementById('export-body'); body.innerHTML='';
+      if(exportObjUrl){ URL.revokeObjectURL(exportObjUrl); exportObjUrl=null; }
+      exportObjUrl=URL.createObjectURL(blob);
+      const img=document.createElement('img'); img.className='export-img'; img.src=exportObjUrl; img.alt=d.title+'导出图片';
+      body.appendChild(img);
+      const foot=document.getElementById('export-foot'); foot.innerHTML='';
+      const dlBtn=document.createElement('button'); dlBtn.className='btn btn-primary btn-sm'; dlBtn.textContent='下载图片';
+      const fname=exportFilename(key,'png');
+      dlBtn.onclick=()=>triggerDownload(blob,fname);
+      const hint=document.createElement('span'); hint.className='export-hint'; hint.textContent='手机上可长按图片保存到相册';
+      foot.append(dlBtn,hint);
+    };
+    if(canvas.toBlob) canvas.toBlob(done,'image/png');
+    else done(new Blob([canvas.toDataURL('image/png')],{type:'image/png'}));
+  }catch(e){
+    alert('导出图片失败：'+(e&&e.message?e.message:e));
+  }
 }
 
 // ===== 策略页补充按钮 =====
@@ -474,7 +671,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '41';
+  var V = '42';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
