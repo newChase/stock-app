@@ -964,7 +964,7 @@ function initKline(code, focusDate, trim) {
     let useBars = bars;
     if (kState.trim && kState.focusDate) {
       const beforeN = useBars.filter(b => b.date <= kState.focusDate).length;
-      if (beforeN < 60) {
+      if (beforeN < 130) {  // 黄线(知行多空线)需要114根日K，留余量；不足则在线拉800根
         try { const deep = await fetchKlineDeep(code); if (deep && deep.length) useBars = deep; } catch (e) { /* 用已有K线 */ }
         if (!kState || kState.code !== code) return;
       }
@@ -1688,6 +1688,7 @@ function openDetail(code, opts) {
   const trimKline = !!(opts && opts.trimKline);
   const templateLabel = (opts && opts.templateLabel) || '';
   const templateDate = (opts && opts.templateDate) || '';
+  const lessonLabel = (opts && opts.lessonLabel) || '';
   planIdx = -1;
   const navPos = detailNav ? `<span class="sheet-pos">${detailNav.idx + 1}/${detailNav.items.length}</span>` : '';
   $('sheet-title').innerHTML = `${esc(r.n)} ${r.c}${navPos ? ' ' + navPos : ''}`;
@@ -1752,6 +1753,7 @@ function openDetail(code, opts) {
   }).join('');
   $('sheet-body').innerHTML = `
     ${templateLabel ? `<div class="tpl-banner">🧩 模板回看：${esc(templateLabel)}${templateDate ? ' · 截止 ' + esc(templateDate) : ''}（K线/量价/技术指标截止该日；评分与资金筹码为最新扫描数据）</div>` : ''}
+    ${lessonLabel ? `<div class="tpl-banner lesson-banner">📖 经验教训回看：${esc(lessonLabel)}（K线/量价/技术指标截止该教训日；评分与资金筹码为最新扫描数据）</div>` : ''}
     <div style="display:flex;align-items:center;gap:16px;padding:8px 2px 16px">
       <div>
         <div style="font-size:28px;font-weight:700">¥${r.p.toFixed(2)}</div>
@@ -2380,6 +2382,15 @@ function reviewInsights(L, thr) {
 // ===== 策略页底部：经验教训回顾（图文卡片，可整段隐藏，状态存本机） =====
 function stratLessonsHidden() { return localStorage.getItem('stratLessonsHidden') === '1'; }
 function toggleStratLessons() { localStorage.setItem('stratLessonsHidden', stratLessonsHidden() ? '0' : '1'); renderStratLessons(); }
+function openLessonKline(id) {
+  const l = LESSONS.find(x => x.id === id); if (!l || !l.code) return;
+  const kd = l.kdate || l.date || '';
+  const label = `${l.stock || l.code} ${l.code}${kd ? ' · 截至 ' + kd : ''}${l.title ? ' · ' + l.title : ''}`;
+  const r = DATA && DATA.stocks.find(x => x.c === l.code);
+  detailNav = null;
+  if (r) { openDetail(l.code, { focusDate: kd || null, trimKline: !!kd, lessonLabel: label }); return; }
+  openHistoryStock(l.code, l.stock || l.code, kd, `经验教训 · ${label}`);
+}
 function renderStratLessons() {
   const box = $('strat-lessons'); if (!box) return;
   const ls = LESSONS.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
@@ -2389,7 +2400,9 @@ function renderStratLessons() {
   const cards = ls.map(l => {
     const tcls = l.type === '经验' ? 'b' : 'y';
     return `<div class="sl-card">
-    ${l.img ? `<a class="sl-img-link" href="${esc(l.img)}" target="_blank" rel="noopener"><img class="sl-img" loading="lazy" src="${esc(l.img)}" alt="${esc(l.stock || '')} ${esc(l.title || '经验教训')}"></a>` : ''}
+    ${l.img ? (l.code
+      ? `<button type="button" class="sl-img-link sl-img-btn" onclick="openLessonKline('${esc(l.id)}')" title="点击查看真实K线"><img class="sl-img" loading="lazy" src="${esc(l.img)}" alt="${esc(l.stock || '')} ${esc(l.title || '经验教训')}"><span class="sl-img-tip">📈 点击看真实K线</span></button>`
+      : `<a class="sl-img-link" href="${esc(l.img)}" target="_blank" rel="noopener"><img class="sl-img" loading="lazy" src="${esc(l.img)}" alt="${esc(l.title || '经验教训')}"></a>`) : ''}
     <div class="sl-body">
       <div class="sl-meta"><span class="tag ${tcls}" style="font-size:10px">${esc(l.type || '教训')}</span>${l.stock ? `<b style="color:var(--text)">${esc(l.stock)}${l.code ? ' ' + esc(l.code) : ''}</b>` : ''}<span>${esc(l.date || '')}</span></div>
       <div class="sl-title">${esc(l.title || '')}</div>
@@ -2521,17 +2534,8 @@ function renderReview() {
       </details>
       <div class="plan-note">统计的是「选出日特征 → 次日收盘涨跌」的关系（走好 = 次日上涨）。这些规律会作为后续调整各策略打分的依据；每天收盘验证后自动更新。</div>`}
   </div>`;
-  const lessonsHtml = LESSONS.length ? `<div class="card" style="margin:12px 12px 8px">
-    <h3>📌 经验教训 <span style="font-size:11px;font-weight:400;color:var(--muted);text-transform:none">（${LESSONS.length} 条 · 来自真实交易复盘）</span></h3>
-    ${LESSONS.map(l => `<div class="rv-lesson">
-      <div class="rv-lesson-h"><span class="tag y" style="font-size:10px">${esc(l.type || '教训')}</span> <b>${esc(l.stock || '')}${l.code ? ' ' + esc(l.code) : ''}</b> <span style="color:var(--muted);font-weight:400;font-size:11px">${esc(l.date || '')}</span></div>
-      <div style="font-size:13px;font-weight:600;margin:4px 0">${esc(l.title || '')}</div>
-      <div style="font-size:12px;color:var(--muted);line-height:1.65;white-space:pre-wrap">${esc(l.text || '')}</div>
-      ${(l.tags || []).length ? `<div class="tag-row" style="margin:6px 0 0">${l.tags.map(t => `<span class="tag" style="font-size:10px">${esc(t)}</span>`).join('')}</div>` : ''}
-    </div>`).join('')}
-  </div>` : '';
   const badPct = Math.abs(thr.bad);
-  box.innerHTML = amvCardHtml() + statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good, 'good') + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch, 'watch') + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad, 'bad');
+  box.innerHTML = amvCardHtml() + statsHtml + insHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good, 'good') + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch, 'watch') + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad, 'bad');
 }
 
 // ===== 资金流向（概念/行业板块资金流） =====

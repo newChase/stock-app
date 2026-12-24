@@ -16,7 +16,8 @@
         "不接飞刀",
         "止损"
       ],
-      "img": "lessons-img/2026-12-17-changshan-beiming.png"
+      "img": "lessons-img/2026-12-17-changshan-beiming.png",
+      "kdate": "2026-12-17"
     },
     {
       "id": "2026-12-21-xinruye",
@@ -34,7 +35,8 @@
         "没忍住",
         "20日线反弹"
       ],
-      "img": "lessons-img/2026-12-21-xinruye.png"
+      "img": "lessons-img/2026-12-21-xinruye.png",
+      "kdate": "2026-12-21"
     },
     {
       "id": "2026-12-21-zhongguoguanghe",
@@ -51,7 +53,8 @@
         "不放量下跌",
         "抄底"
       ],
-      "img": "lessons-img/2026-12-21-zhongguoguanghe.png"
+      "img": "lessons-img/2026-12-21-zhongguoguanghe.png",
+      "kdate": "2026-12-21"
     },
     {
       "id": "2026-12-23-opening-gap-down",
@@ -85,7 +88,8 @@
         "高点量能",
         "踩坑模板"
       ],
-      "img": "lessons-img/2026-12-25-xinhua-n-shape.jpg"
+      "img": "lessons-img/2026-12-25-xinhua-n-shape.jpg",
+      "kdate": "2026-02-12"
     }
   ]
 }
