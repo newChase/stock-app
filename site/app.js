@@ -16,7 +16,7 @@ let DATA = null;                 // data.json 全市场评分结果
 let curStrat = -1;               // -1 = 综合最高分，0..5 = 指定策略
 let pickLimit = 50;
 let currentDetail = null;
-let detailNav = null;            // 选股页进入详情时的相邻股票列表 {codes:[], idx}
+let detailNav = null;            // 详情页相邻切换列表 {items:[{code,opts}|{templateKind,templateId}], idx}
 let tplTab = 'all';              // 模板页当前分组
 let IND_MAP = new Map();         // 代码 -> 所属行业（industry.json）
 let indLoading = null;
@@ -706,12 +706,18 @@ async function triggerScan() {
 }
 
 // ===== 查询页 =====
+function searchResults() {
+  if (!DATA) return [];
+  const q = ($('q').value || '').trim();
+  if (!q) return [];
+  return DATA.stocks.filter(r => r.c.startsWith(q) || r.c.includes(q) || r.n.toUpperCase().includes(q.toUpperCase())).slice(0, 50);
+}
 function doSearch() {
   const el = $('search-list');
   if (!DATA) { el.innerHTML = `<div class="empty">数据加载中…</div>`; return; }
   const q = ($('q').value || '').trim();
   if (!q) { el.innerHTML = `<div class="empty">输入 6 位代码或股票名称关键字</div>`; return; }
-  const list = DATA.stocks.filter(r => r.c.startsWith(q) || r.c.includes(q) || r.n.toUpperCase().includes(q.toUpperCase())).slice(0, 50);
+  const list = searchResults();
   el.innerHTML = list.map(r => itemHtml(r, effScore(r, Math.max(...r.s)), bestLabel(r))).join('') || `<div class="empty">未找到匹配股票</div>`;
 }
 
@@ -1634,30 +1640,45 @@ function delNegMemory(id) { negMemory = negMemory.filter(m => m.id !== id); save
 // ===== 详情页 =====
 function updateDetailNavButtons() {
   const prev = $('detail-prev'), next = $('detail-next');
-  const has = !!(detailNav && detailNav.codes && detailNav.codes.length > 1);
+  const has = !!(detailNav && detailNav.items && detailNav.items.length > 1);
   if (prev) { prev.style.display = has ? '' : 'none'; if (has) prev.disabled = detailNav.idx <= 0; }
-  if (next) { next.style.display = has ? '' : 'none'; if (has) next.disabled = detailNav.idx >= detailNav.codes.length - 1; }
+  if (next) { next.style.display = has ? '' : 'none'; if (has) next.disabled = detailNav.idx >= detailNav.items.length - 1; }
+}
+function openNavItem(item, idx) {
+  if (!item) return;
+  if (item.templateKind) { openTemplateStock(item.templateKind, item.templateId, idx); return; }
+  openDetail(item.code, Object.assign({ keepNav: true, navIdx: idx }, item.opts || {}));
 }
 function detailStep(dir) {
-  if (!detailNav || !detailNav.codes.length) return;
+  if (!detailNav || !detailNav.items || !detailNav.items.length) return;
   const ni = detailNav.idx + dir;
-  if (ni < 0 || ni >= detailNav.codes.length) return;
-  openDetail(detailNav.codes[ni], { keepNav: true });
+  if (ni < 0 || ni >= detailNav.items.length) return;
+  openNavItem(detailNav.items[ni], ni);
+}
+function buildDetailNav(code) {
+  const mk = codes => {
+    if (!codes || codes.length < 2) return null;
+    const i = codes.indexOf(code);
+    return i >= 0 ? { items: codes.map(c => ({ code: c })), idx: i } : null;
+  };
+  if ($('page-pick') && $('page-pick').classList.contains('active')) return mk(filtered().map(x => x.c));
+  if ($('page-watch') && $('page-watch').classList.contains('active')) {
+    const have = new Set(((DATA && DATA.stocks) || []).map(r => r.c));
+    return mk(watchlist.map(w => w.code).filter(c => have.has(c)));
+  }
+  if ($('page-search') && $('page-search').classList.contains('active')) return mk(searchResults().map(r => r.c));
+  return null;
 }
 function openDetail(code, opts) {
   const r = DATA && DATA.stocks.find(x => x.c === code);
   if (!r) { showToast('该股票不在本次扫描结果中'); return; }
-  // 从选股页进入时记录当前筛选列表顺序，顶部 ◀ ▶ 可在相邻股票间切换
+  // 记录当前页面可切换的股票列表顺序，顶部 ◀ ▶ 在相邻股票间切换
+  const navIdx = (opts && opts.navIdx != null) ? opts.navIdx : null;
   if (opts && opts.keepNav && detailNav) {
-    const i = detailNav.codes.indexOf(code);
-    if (i >= 0) detailNav.idx = i;
+    if (navIdx != null && navIdx >= 0 && navIdx < detailNav.items.length) detailNav.idx = navIdx;
+    else { const ii = detailNav.items.findIndex(it => it.code === code); if (ii >= 0) detailNav.idx = ii; }
   } else {
-    detailNav = null;
-    if ($('page-pick') && $('page-pick').classList.contains('active')) {
-      const codes = filtered().map(x => x.c);
-      const i = codes.indexOf(code);
-      if (i >= 0 && codes.length > 1) detailNav = { codes, idx: i };
-    }
+    detailNav = buildDetailNav(code);
   }
   currentDetail = r;
   const focusDate = opts && opts.focusDate ? opts.focusDate : null;
@@ -1665,7 +1686,7 @@ function openDetail(code, opts) {
   const templateLabel = (opts && opts.templateLabel) || '';
   const templateDate = (opts && opts.templateDate) || '';
   planIdx = -1;
-  const navPos = detailNav ? `<span class="sheet-pos">${detailNav.idx + 1}/${detailNav.codes.length}</span>` : '';
+  const navPos = detailNav ? `<span class="sheet-pos">${detailNav.idx + 1}/${detailNav.items.length}</span>` : '';
   $('sheet-title').innerHTML = `${esc(r.n)} ${r.c}${navPos ? ' ' + navPos : ''}`;
   updateDetailNavButtons();
   const inWatch = watchlist.some(w => w.code === code);
@@ -1854,7 +1875,17 @@ function renderTemplate() {
   if (tplTab === 'all' || tplTab === 'neg') html += sec('📉', '踩坑 / 走坏图形', rowNeg, '在个股详情页 K 线处点「📉 记为踩坑」保存，会出现在这里。');
   box.innerHTML = html || `<div class="tpl-empty">暂无模板</div>`;
 }
-function openTemplateStock(kind, id) {
+function tplNavItems() {
+  const bi = (window.BUILTIN_TEMPLATES || []).map(t => ({ code: t.code, templateKind: 'builtin', templateId: t.id }));
+  const pos = posTemplates.map(t => ({ code: t.code, templateKind: 'pos', templateId: t.id }));
+  const neg = negMemory.map(m => ({ code: m.code, templateKind: 'neg', templateId: m.id }));
+  let arr = [];
+  if (tplTab === 'all' || tplTab === 'builtin') arr = arr.concat(bi);
+  if (tplTab === 'all' || tplTab === 'pos') arr = arr.concat(pos);
+  if (tplTab === 'all' || tplTab === 'neg') arr = arr.concat(neg);
+  return arr;
+}
+function openTemplateStock(kind, id, navIdx) {
   let t = null, label = '';
   if (kind === 'builtin') {
     t = (window.BUILTIN_TEMPLATES || []).find(x => x.id === id);
@@ -1867,14 +1898,29 @@ function openTemplateStock(kind, id) {
     if (t) label = `踩坑/走坏 · ${t.sname || ''} ${t.date || ''}`;
   }
   if (!t) return;
+  // 模板页也支持顶部 ◀ ▶ 在相邻模板间切换（按当前页签的显示顺序）
+  if (navIdx == null) {
+    const items = tplNavItems();
+    const idx = items.findIndex(it => it.templateKind === kind && it.templateId === id);
+    detailNav = (idx >= 0 && items.length > 1) ? { items, idx } : null;
+    navIdx = idx >= 0 ? idx : null;
+  } else if (detailNav && navIdx >= 0 && navIdx < detailNav.items.length) {
+    detailNav.idx = navIdx;
+  }
   const code = t.code, name = t.sname || t.name || code, date = t.date || '';
   const r = DATA && DATA.stocks.find(x => x.c === code);
-  if (r) { openDetail(code, { focusDate: date || null, trimKline: !!date, templateLabel: label, templateDate: date }); return; }
-  openHistoryStock(code, name, date, label);
+  if (r) {
+    openDetail(code, { focusDate: date || null, trimKline: !!date, templateLabel: label, templateDate: date, keepNav: true, navIdx: navIdx != null ? navIdx : undefined });
+    return;
+  }
+  openHistoryStock(code, name, date, label, navIdx);
 }
-function openHistoryStock(code, name, date, label) {
-  currentDetail = null; detailNav = null; updateDetailNavButtons();
-  $('sheet-title').textContent = `${name || code} ${code}`;
+function openHistoryStock(code, name, date, label, navIdx) {
+  if (detailNav && navIdx != null && navIdx >= 0 && navIdx < detailNav.items.length) detailNav.idx = navIdx;
+  currentDetail = null;
+  const navPos = detailNav ? `<span class="sheet-pos">${detailNav.idx + 1}/${detailNav.items.length}</span>` : '';
+  $('sheet-title').innerHTML = `${esc(name || code)} ${code}${navPos ? ' ' + navPos : ''}`;
+  updateDetailNavButtons();
   const wb = $('watch-btn'); if (wb) wb.style.display = 'none';
   $('sheet-body').innerHTML = `<div class="tpl-banner">🧩 模板回看：${esc(label || '模板')}${date ? ' · 截止 ' + esc(date) : ''}（该股不在最新扫描结果中，仅显示历史K线量价/技术指标）</div>
     <div class="card" style="margin:0 0 12px;padding:12px 10px 10px">
@@ -2362,9 +2408,22 @@ function amvCardHtml() {
     <div class="plan-note">来源说明：指南针官方未提供数据接口；这里按公开复刻公式（逐股活筹池，13日衰减）用本 app 全市场行情自算，并对照官方 64 日读数校准：日涨跌方向 64/64、+4%/−2.3% 阈值判定 64/64 一致，日涨跌幅平均误差 0.05 个百分点。数值仅作复盘参考。</div>
   </div>`;
 }
-function openReviewStock(c, v) {
-  if (DATA && DATA.stocks.some(r => r.c === c)) openDetail(c, v ? { focusDate: v } : null);
-  else showToast('该股票不在最新扫描结果中（可能停牌/退市）');
+function reviewRowsSorted(arr) {
+  return [...arr].sort((a, b) => (a.v === b.v ? b.pct - a.pct : (a.v < b.v ? 1 : -1)));
+}
+function openReviewStock(c, v, sec) {
+  if (!(DATA && DATA.stocks.some(r => r.c === c))) { showToast('该股票不在最新扫描结果中（可能停牌/退市）'); return; }
+  // 复盘页左右切换限制在当前区间（走好/观察/走坏）内，不跨好坏区间
+  detailNav = null;
+  if (sec && REVIEW) {
+    const k = KEYS[reviewStrat];
+    const arr = (((REVIEW.lists || {})[k] || {})[sec]) || [];
+    const have = new Set(DATA.stocks.map(r => r.c));
+    const rows = reviewRowsSorted(arr).filter(e => have.has(e.c));
+    const idx = rows.findIndex(e => e.c === c && String(e.v) === String(v));
+    if (idx >= 0 && rows.length > 1) detailNav = { items: rows.map(e => ({ code: e.c, opts: { focusDate: e.v } })), idx };
+  }
+  openDetail(c, { focusDate: v || null, keepNav: true, navIdx: detailNav ? detailNav.idx : undefined });
 }
 function renderReview() {
   const seg = $('review-seg'), box = $('review-content'); if (!seg || !box) return;
@@ -2400,12 +2459,12 @@ function renderReview() {
     ${pend && pendN ? `<div class="plan-note">待验证：${pend.date} 收盘选出的 ${pendN} 条记录（各策略评分 &gt; ${minScore}）将在下一交易日收盘后验证</div>` : ''}
     ${REVIEW.updated ? `<div class="plan-note">最近更新：${esc(String(REVIEW.updated).replace('T', ' ').slice(0, 16))} UTC</div>` : ''}
   </div>`;
-  const listHtml = (title, color, arr) => {
-    const rows = [...arr].sort((a, b) => (a.v === b.v ? b.pct - a.pct : (a.v < b.v ? 1 : -1)));
+  const listHtml = (title, color, arr, sec) => {
+    const rows = reviewRowsSorted(arr);
     return `<div class="rv-sec"><h3 style="color:${color}">${title} <span style="color:var(--muted);font-weight:400">${rows.length} 只</span></h3>
       ${rows.length ? rows.map(e => {
         const col = e.pct === 0 ? 'var(--muted)' : e.pct > 0 ? 'var(--red)' : 'var(--green)';
-        return `<div class="rv-row" onclick="openReviewStock('${esc(e.c)}','${esc(e.v)}')">
+        return `<div class="rv-row" onclick="openReviewStock('${esc(e.c)}','${esc(e.v)}','${sec}')">
           <div class="rv-info"><div class="rv-name">${esc(e.n)} <span style="color:var(--muted);font-weight:400;font-size:12px">${esc(e.c)}</span></div>
             <div class="rv-meta">选出 ${esc(e.d)} ¥${(+e.p).toFixed(2)} → 验证 ${esc(e.v)} ¥${(+e.q).toFixed(2)} · ${k} ${e.s}分</div></div>
           <div class="rv-pct" style="color:${col}">${fmtPct(e.pct)}</div>
@@ -2439,7 +2498,7 @@ function renderReview() {
     </div>`).join('')}
   </div>` : '';
   const badPct = Math.abs(thr.bad);
-  box.innerHTML = amvCardHtml() + statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good) + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch) + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad);
+  box.innerHTML = amvCardHtml() + statsHtml + insHtml + lessonsHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good, 'good') + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch, 'watch') + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad, 'bad');
 }
 
 // ===== 资金流向（概念/行业板块资金流） =====
