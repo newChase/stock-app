@@ -102,6 +102,47 @@ function eventDetailHtml(r) {
     <div class="plan-note">排雷窗口：近${w.reduceDays || 30}天股东减持公告 · 未来${w.unlockDays || 30}天限售解禁（占总股本≥${(EVENTS.thresholds && EVENTS.thresholds.unlockMinRatio) || 1}%）· 未来${w.reportDays || 14}天财报预约披露 · 近${w.forecastDays || 60}天负面业绩预告。数据来自东方财富数据中心，仅作排雷参考。</div>
   </div>`;
 }
+let HOLDERS = null, holdersLoading = null;   // holders.json 社保/国家队股东属性
+function loadHolders() {
+  if (holdersLoading) return holdersLoading;
+  holdersLoading = fetch('holders.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if (j && j.stocks) {
+        HOLDERS = j;
+        if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+        if ($('page-search') && $('page-search').classList.contains('active')) doSearch();
+        if ($('page-watch') && $('page-watch').classList.contains('active')) renderWatch();
+        const hd = $('holder-detail');
+        if (hd && currentDetail) hd.innerHTML = holderDetailHtml(currentDetail);
+      }
+    })
+    .catch(() => {});
+  return holdersLoading;
+}
+function holderInfo(code) { return (HOLDERS && HOLDERS.stocks && HOLDERS.stocks[String(code)]) || null; }
+function holderLabels(code) { const h = holderInfo(code); return h && Array.isArray(h.tags) ? h.tags : []; }
+function holderBadges(r) {
+  const labels = holderLabels(r.c);
+  if (!labels.length) return '';
+  const h = holderInfo(r.c);
+  const title = (h.holders || []).map(x => `${x.n}${x.r != null ? ' ' + x.r + '%' : ''}`).join('\n');
+  return labels.map(t => `<span class="holder-flag" title="${esc(title)}">🏛 ${esc(t)}</span>`).join('');
+}
+function holderDetailHtml(r) {
+  if (!HOLDERS) return '';
+  const h = holderInfo(r.c);
+  if (!h) return '';
+  const rd = HOLDERS.reportDate || '';
+  const qName = { '03': '一季报', '06': '中报', '09': '三季报', '12': '年报' }[rd.slice(5, 7)] || '';
+  const period = rd ? `${rd.slice(0, 4)}${qName} · ${rd}` : '';
+  return `<div class="card holder-card" style="margin:0 0 12px">
+    <h3>🏛 国家队 / 社保股东 <span style="font-size:11px;font-weight:400;color:var(--muted)">（${esc(period)} · 十大流通股东）</span></h3>
+    <div class="detail-row"><span class="detail-key">属性</span><span class="detail-val">${h.tags.map(t => `<span class="holder-flag">🏛 ${esc(t)}</span>`).join(' ')}</span></div>
+    ${(h.holders || []).map(x => `<div class="detail-row"><span class="detail-key" style="font-size:12px;text-align:left">${esc(x.n)}</span><span class="detail-val">${x.r != null ? `占流通股 ${x.r}%` : '-'}</span></div>`).join('')}
+    <div class="plan-note">识别口径：全国社保基金、基本养老保险基金、中央汇金/中国证券金融、国家集成电路产业投资基金（大基金）、国新/诚通、国家制造业转型升级/绿色发展/中小企业发展基金。数据来自东方财富数据中心十大流通股东，仅作参考。</div>
+  </div>`;
+}
 let MACRO = null, macroLoading = null;   // macro.json 宏观避险日历
 let MARKET = null, marketLoading = null; // market.json 大盘量价与情绪
 function bjTodayStr() { return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); }
@@ -272,7 +313,7 @@ function itemHtml(r, sc, label) {
     eventTags(r) +
     (pm && pm.sim >= POS_SHOW ? `<span class="tag p">≈${esc(pm.t.name)} ${Math.round(pm.sim * 100)}%</span>` : '') +
     (r.m != null && Math.abs(r.m) >= 10 ? `<span class="tag ${r.m > 0 ? 'b' : 'r'}">MACD ${r.m > 0 ? '+' : ''}${r.m}</span>` : '');
-  return `<div class="result-item" onclick="openDetail('${r.c}')">
+  return `<div class="result-item${holderLabels(r.c).length ? ' has-hq' : ''}" onclick="openDetail('${r.c}')">
     <div class="score-ring">
       <div class="ring-wrap">
         <svg width="72" height="72" viewBox="0 0 72 72">
@@ -285,7 +326,7 @@ function itemHtml(r, sc, label) {
       <div class="score-label">${label}</div>
     </div>
     <div class="ri-info">
-      <div class="ri-name">${esc(r.n)} <span style="color:var(--muted);font-weight:400;font-size:13px">${r.c}</span>${industryOf(r.c) ? `<span class="ind-tag">${esc(industryOf(r.c))}</span>` : ''}</div>
+      <div class="ri-name">${esc(r.n)} <span style="color:var(--muted);font-weight:400;font-size:13px">${r.c}</span>${holderBadges(r)}${industryOf(r.c) ? `<span class="ind-tag">${esc(industryOf(r.c))}</span>` : ''}</div>
       <div class="ri-meta">¥${r.p.toFixed(2)} &nbsp;
         <span style="color:${r.g >= 0 ? 'var(--red)' : 'var(--green)'}">${r.g >= 0 ? '+' : ''}${r.g.toFixed(2)}%</span>
         &nbsp;· 周线:${WEEK_TXT[r.w] || '-'}
@@ -681,34 +722,41 @@ const klineCache = new Map();          // code -> bars
 let kState = null;                      // 当前详情页图表状态
 let kHostIdx = 0;
 
-function fetchWithTimeout(url, ms) {
+function fetchWithTimeout(url, ms, opts) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ms);
-  return fetch(url, { signal: ctl.signal }).finally(() => clearTimeout(timer));
+  return fetch(url, Object.assign({ signal: ctl.signal }, opts || {})).finally(() => clearTimeout(timer));
 }
 
 async function fetchKline(code) {
-  if (klineCache.has(code)) return klineCache.get(code);
+  const dataDate = DATA && DATA.date ? DATA.date : '';
+  const ck = code + '|' + (dataDate || 'na');
+  if (klineCache.has(ck)) return klineCache.get(ck);
+  let localBars = null;
   // 1) 预生成的同站K线文件 site/kline/<code>.json（首选，不依赖外部接口）
+  //    带数据日期参数 + no-store，避免浏览器缓存到昨天的旧K线
   if (DATA && Array.isArray(DATA.dates)) {
     try {
-      const res = await fetchWithTimeout(`kline/${code}.json`, 8000);
+      const res = await fetchWithTimeout(`kline/${code}.json?t=${encodeURIComponent(dataDate || String(Date.now()))}`, 8000, { cache: 'no-store' });
       if (res.ok) {
         const j = await res.json();
         if (j && Array.isArray(j.b) && j.b.length) {
           const bars = j.b.map(k => ({ date: DATA.dates[k[0]], open: k[1], high: k[2], low: k[3], close: k[4], vol: k[5] })).filter(b => b.date);
-          if (bars.length) { klineCache.set(code, bars); return bars; }
+          if (bars.length) {
+            localBars = bars;
+            if (!dataDate || bars[bars.length - 1].date >= dataDate) { klineCache.set(ck, bars); return bars; }
+          }
         }
       }
     } catch (e) { /* 回退到在线接口 */ }
   }
-  // 2) 兜底：在线拉取腾讯前复权日K
+  // 2) 兜底：在线拉取腾讯前复权日K（同站文件缺失或落后于最新数据日期时）
   const sym = (code.startsWith('6') ? 'sh' : 'sz') + code;
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const host = KLINE_HOSTS[(kHostIdx + attempt) % KLINE_HOSTS.length];
     try {
-      const res = await fetchWithTimeout(`${host}?param=${sym},day,,,320,qfq`, 8000);
+      const res = await fetchWithTimeout(`${host}?param=${sym},day,,,320,qfq`, 8000, { cache: 'no-store' });
       const text = await res.text();
       if (!text.trimStart().startsWith('{')) throw new Error('接口被限流');
       const d = JSON.parse(text);
@@ -716,10 +764,15 @@ async function fetchKline(code) {
       if (!ks || !ks.length) throw new Error('无K线数据');
       const bars = ks.map(k => ({ date: k[0], open: +k[1], close: +k[2], high: +k[3], low: +k[4], vol: +(k[5] || 0) }));
       kHostIdx = (kHostIdx + attempt) % KLINE_HOSTS.length;
-      klineCache.set(code, bars);
+      if (localBars && localBars[localBars.length - 1].date >= bars[bars.length - 1].date) {
+        klineCache.set(ck, localBars);
+        return localBars;
+      }
+      klineCache.set(ck, bars);
       return bars;
     } catch (e) { lastErr = e; }
   }
+  if (localBars) { klineCache.set(ck, localBars); return localBars; }
   throw lastErr || new Error('网络错误');
 }
 
@@ -866,8 +919,8 @@ function buildIndexSeries() {
   kState.indexSeries = out;
 }
 
-function initKline(code) {
-  kState = { code, period: 'day', range: 60, hover: -1, series: null, day: null, indexBars: null, indexSeries: null, indexState: 'loading' };
+function initKline(code, focusDate) {
+  kState = { code, period: 'day', range: 60, hover: -1, series: null, day: null, indexBars: null, indexSeries: null, indexState: 'loading', focusDate: focusDate || null };
   const info = $('kline-info'), cv = $('kline-canvas'), err = $('kline-err');
   info.textContent = 'K线加载中…';
   cv.style.display = 'none'; err.style.display = 'none';
@@ -1457,6 +1510,11 @@ function currentSigInfo() {
     const n = Math.min(kState.range, kState.series.length);
     const sb = kState.series[kState.series.length - n + Math.min(kState.hover, n - 1)];
     if (sb) { const di = bars.findIndex(b => b.date === sb.date); if (di >= 0) endIdx = di; }
+  } else if (kState.focusDate) {
+    // 从复盘页进入时默认保存“复盘验证日（走好/走坏当天）”的图形，而不是之后或之前的走势
+    for (let i = bars.length - 1; i >= 0; i--) {
+      if (bars[i].date <= kState.focusDate) { endIdx = i; break; }
+    }
   }
   const sig = shapeSignature(bars.slice(0, endIdx + 1));
   return sig ? { sig, endIdx, date: bars[endIdx].date, enc: encodeShape(sig) } : null;
@@ -1465,7 +1523,7 @@ function refreshMemDateText() {
   const el = $('mem-date-txt'); if (!el || !kState || !kState.day) return;
   const info = currentSigInfo(); if (!info) return;
   const latest = kState.day[kState.day.length - 1].date;
-  el.textContent = info.date + (info.date === latest ? '（最新）' : '（历史）');
+  el.textContent = info.date + (info.date === latest ? '（最新）' : (kState.focusDate && info.date === kState.focusDate ? '（复盘日）' : '（历史）'));
 }
 function updateDetailRing() {
   const r = currentDetail; if (!r) return;
@@ -1489,7 +1547,7 @@ function renderMemCard() {
     ${pen ? `<div class="plan-warn" style="margin-bottom:6px">⚠ 与踩坑案例「${esc(pen.m.sname)} ${pen.m.date}」形态相似 ${(pen.sim * 100).toFixed(1)}%，综合评分已打低 −${pen.pen} 分（原始最高 ${raw} → 有效 ${Math.max(0, raw - pen.pen)}）</div>` : ''}
     <div style="font-size:12px;color:var(--muted);margin-bottom:2px">与经典模板的形态相似度（近20根K线）</div>
     ${posHtml}
-    <div class="detail-row"><span class="detail-key">形态截止日 <span style="font-size:10px;color:var(--muted)">（在K线图上点某天可改）</span></span><span class="detail-val" id="mem-date-txt">${info.date}${info.date === kState.day[kState.day.length - 1].date ? '（最新）' : '（历史）'}</span></div>
+    <div class="detail-row"><span class="detail-key">形态截止日 <span style="font-size:10px;color:var(--muted)">（在K线图上点某天可改）</span></span><span class="detail-val" id="mem-date-txt">${info.date}${info.date === kState.day[kState.day.length - 1].date ? '（最新）' : (kState.focusDate && info.date === kState.focusDate ? '（复盘日）' : '（历史）')}</span></div>
     <div style="display:flex;gap:6px;margin-top:8px">
       <input id="tpl-name" class="plan-cap" style="flex:1;min-width:0;text-align:left" placeholder="模板名，如 B1-缩量十字" maxlength="20">
       <select id="tpl-type" class="plan-cap" style="width:78px;text-align:left"><option>B1</option><option>B2</option><option>B3</option><option>砖型图</option><option>单针</option><option>主线突破</option><option>其他</option></select>
@@ -1530,10 +1588,11 @@ function delPosTemplate(id) { posTemplates = posTemplates.filter(t => t.id !== i
 function delNegMemory(id) { negMemory = negMemory.filter(m => m.id !== id); saveMem(); renderWatch(); if ($('detail-sheet').classList.contains('open')) { updateDetailRing(); renderMemCard(); } if ($('page-pick').classList.contains('active')) renderPick(); }
 
 // ===== 详情页 =====
-function openDetail(code) {
+function openDetail(code, opts) {
   const r = DATA && DATA.stocks.find(x => x.c === code);
   if (!r) { showToast('该股票不在本次扫描结果中'); return; }
   currentDetail = r;
+  const focusDate = opts && opts.focusDate ? opts.focusDate : null;
   planIdx = -1;
   $('sheet-title').textContent = r.n + ' ' + r.c;
   const inWatch = watchlist.some(w => w.code === code);
@@ -1612,6 +1671,7 @@ function openDetail(code) {
         <div class="score-label">${bestName}</div>
       </div>
     </div>
+    <div id="holder-detail">${holderDetailHtml(r)}</div>
     <div id="event-detail">${eventDetailHtml(r)}</div>
     <div id="disc-detail">${discDetailHtml(r)}</div>
     <div class="card" style="margin:0 0 12px;padding:12px 10px 10px">
@@ -1621,7 +1681,7 @@ function openDetail(code) {
       </div>
       <div id="kline-info" class="k-info">K线加载中…</div>
       <canvas id="kline-canvas" style="width:100%;height:300px;display:block;touch-action:pan-y"></canvas>
-      <div id="kline-err" style="display:none;text-align:center;padding:8px 0"><button class="btn btn-ghost btn-sm" onclick="initKline('${r.c}')">重新加载K线</button></div>
+      <div id="kline-err" style="display:none;text-align:center;padding:8px 0"><button class="btn btn-ghost btn-sm" onclick="initKline('${r.c}', ${JSON.stringify(focusDate || '')})">重新加载K线</button></div>
       <div id="kline-sub-bar" class="k-sub-bar"></div>
       <div id="kline-subs">${KLINE_SUBS.map(s => `<div class="k-sub" id="sub-${s.id}">
         <div class="k-sub-h"><b>${s.name}</b><span class="k-sub-v" id="sub-${s.id}-v">--</span><button class="k-sub-hide" onclick="toggleKSub('${s.id}',false)" title="隐藏此副图">隐藏</button></div>
@@ -1666,7 +1726,7 @@ function openDetail(code) {
     </div>
     ${reasonsHtml}`;
   $('detail-sheet').classList.add('open');
-  initKline(code);
+  initKline(code, focusDate);
 }
 function closeSheet() {
   $('detail-sheet').classList.remove('open');
@@ -2161,8 +2221,8 @@ function amvCardHtml() {
     <div class="plan-note">来源说明：指南针官方未提供数据接口；这里按公开复刻公式（逐股活筹池，13日衰减）用本 app 全市场行情自算，并对照官方 64 日读数校准：日涨跌方向 64/64、+4%/−2.3% 阈值判定 64/64 一致，日涨跌幅平均误差 0.05 个百分点。数值仅作复盘参考。</div>
   </div>`;
 }
-function openReviewStock(c) {
-  if (DATA && DATA.stocks.some(r => r.c === c)) openDetail(c);
+function openReviewStock(c, v) {
+  if (DATA && DATA.stocks.some(r => r.c === c)) openDetail(c, v ? { focusDate: v } : null);
   else showToast('该股票不在最新扫描结果中（可能停牌/退市）');
 }
 function renderReview() {
@@ -2204,7 +2264,7 @@ function renderReview() {
     return `<div class="rv-sec"><h3 style="color:${color}">${title} <span style="color:var(--muted);font-weight:400">${rows.length} 只</span></h3>
       ${rows.length ? rows.map(e => {
         const col = e.pct === 0 ? 'var(--muted)' : e.pct > 0 ? 'var(--red)' : 'var(--green)';
-        return `<div class="rv-row" onclick="openReviewStock('${esc(e.c)}')">
+        return `<div class="rv-row" onclick="openReviewStock('${esc(e.c)}','${esc(e.v)}')">
           <div class="rv-info"><div class="rv-name">${esc(e.n)} <span style="color:var(--muted);font-weight:400;font-size:12px">${esc(e.c)}</span></div>
             <div class="rv-meta">选出 ${esc(e.d)} ¥${(+e.p).toFixed(2)} → 验证 ${esc(e.v)} ¥${(+e.q).toFixed(2)} · ${k} ${e.s}分</div></div>
           <div class="rv-pct" style="color:${col}">${fmtPct(e.pct)}</div>
@@ -2364,12 +2424,15 @@ async function loadData() {
     }
     if (!DATA_JSON) throw lastErr;
     DATA = DATA_JSON;
+    klineCache.clear();
+    shapeCache.clear();
     // 兼容旧数据（旧 data.json 只有 5 个策略，等待下一轮扫描补齐第 6 个）
     if (Array.isArray(DATA.stocks)) DATA.stocks.forEach(r => { r.s = Array.isArray(r.s) ? r.s.slice() : []; while (r.s.length < KEYS.length) r.s.push(0); });
     $('date-badge').textContent = genBadgeText();
     loadIndustryMap();
     loadReview();
     loadEvents();
+    loadHolders();
     loadMacro();
     loadMarket();
     renderPick();

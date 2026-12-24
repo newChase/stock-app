@@ -44,6 +44,9 @@ jobs:
       - name: 拉取个股事件风险
         continue-on-error: true
         run: node scripts/events.mjs
+      - name: 拉取社保/国家队股东属性
+        continue-on-error: true
+        run: node scripts/holders.mjs
       - name: 生成大盘量价与宏观避险日历
         continue-on-error: true
         run: |
@@ -51,7 +54,7 @@ jobs:
           node scripts/macro.mjs
       - name: 提交复盘记录与资金流
         run: |
-          if [ -f site/review.json ] || [ -f site/amv.json ] || [ -f site/fundflow.json ] || [ -f site/events.json ] || [ -f site/market.json ]; then
+          if [ -f site/review.json ] || [ -f site/amv.json ] || [ -f site/fundflow.json ] || [ -f site/events.json ] || [ -f site/holders.json ] || [ -f site/market.json ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             [ -f site/review.json ] && git add site/review.json
@@ -59,6 +62,7 @@ jobs:
             [ -f site/fundflow.json ] && git add site/fundflow.json
             [ -f site/fundflow_history.json ] && git add site/fundflow_history.json
             [ -f site/events.json ] && git add site/events.json
+            [ -f site/holders.json ] && git add site/holders.json
             [ -f site/market.json ] && git add site/market.json
             [ -f site/macro.json ] && git add site/macro.json
             if git diff --cached --quiet; then
@@ -74,6 +78,7 @@ jobs:
                 git checkout HEAD -- site/fundflow.json 2>/dev/null || true
                 git checkout HEAD -- site/fundflow_history.json 2>/dev/null || true
                 git checkout HEAD -- site/events.json 2>/dev/null || true
+                git checkout HEAD -- site/holders.json 2>/dev/null || true
                 git checkout HEAD -- site/market.json 2>/dev/null || true
                 git checkout HEAD -- site/macro.json 2>/dev/null || true
                 echo "远端有新提交导致合并冲突，本次跳过提交（不阻塞发布）"

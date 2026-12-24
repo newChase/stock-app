@@ -32,6 +32,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .tag.y{border-color:var(--yellow);color:var(--yellow)} .tag.b{border-color:var(--blue);color:var(--blue)}
 .tag.p{border-color:var(--purple);color:var(--purple)}
 .ind-tag{display:inline-block;font-size:10px;line-height:1.35;padding:1px 6px;margin-left:5px;border-radius:8px;background:var(--bg3);border:1px solid var(--border);color:var(--muted);vertical-align:middle;font-weight:500;white-space:nowrap}
+.holder-flag{display:inline-block;font-size:11px;line-height:1.4;padding:1px 6px;margin-left:4px;border-radius:6px;font-weight:700;color:#fde68a;background:linear-gradient(135deg,rgba(245,158,11,.30),rgba(239,68,68,.22));border:1px solid rgba(245,158,11,.85);vertical-align:1px;white-space:nowrap;box-shadow:0 0 0 1px rgba(245,158,11,.12) inset}
+.result-item.has-hq{border-color:rgba(245,158,11,.65);box-shadow:inset 3px 0 0 #f59e0b}
+.holder-card{border-color:rgba(245,158,11,.65);background:linear-gradient(135deg,rgba(245,158,11,.08),var(--bg2) 60%)}
+.holder-card h3{color:#fbbf24}
 .h-alert{font-size:12px;font-weight:600;padding:6px 9px;border-radius:8px;margin:6px 0 0;line-height:1.5}
 .h-alert.red{background:rgba(239,68,68,.12);color:#fca5a5;border:1px solid rgba(239,68,68,.45)}
 .h-alert.yellow{background:rgba(245,158,11,.12);color:#fcd34d;border:1px solid rgba(245,158,11,.45)}
@@ -59,7 +63,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
   margin:0 12px 10px;padding:12px 14px;display:flex;align-items:center;gap:12px;cursor:pointer}
 .result-item:active{opacity:.7}
 .ri-info{flex:1;min-width:0}
-.ri-name{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ri-name{font-weight:600;font-size:15px;white-space:normal;line-height:1.5}
 .ri-meta{font-size:12px;color:var(--muted);margin-top:2px}
 .ri-plan{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.4}
 .scan-bar{display:flex;align-items:center;gap:8px;padding:0 12px 8px;flex-wrap:wrap}
@@ -676,7 +680,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '43';
+  var V = '44';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
