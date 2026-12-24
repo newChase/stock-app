@@ -292,6 +292,7 @@ function navTo(page, el) {
   if (page === 'flow') renderFlow();
   if (page === 'watch') renderWatch();
   if (page === 'template') renderTemplate();
+  if (page === 'strat') renderStratLessons();
 }
 
 // ===== 结果卡片 =====
@@ -1518,12 +1519,14 @@ function rowShape(r) {
   if (!shapeCache.has(r.c)) shapeCache.set(r.c, decodeShape(r.sh));
   return shapeCache.get(r.c);
 }
-// 踩坑扣分：与该股形态最相似的踩坑案例相似度≥阈值时返回 {pen, sim, m}
+function allNegMemories() { return [...(window.BUILTIN_NEG_MEMORY || []), ...negMemory]; }
+// 踩坑扣分：与该股形态最相似的踩坑案例（内置+本机）相似度≥阈值时返回 {pen, sim, m}
 function negPenalty(r) {
-  if (!negMemory.length) return null;
+  const all = allNegMemories();
+  if (!all.length) return null;
   const a = rowShape(r); if (!a) return null;
   let best = null;
-  for (const m of negMemory) {
+  for (const m of all) {
     const s = shapeSimilarity(a, decodeShape(m.sig));
     if (!best || s > best.sim) best = { sim: s, m };
   }
@@ -1592,7 +1595,7 @@ function renderMemCard() {
   const raw = Math.max(...r.s);
   box.innerHTML = `<div class="card" style="margin:0 0 12px">
     <h3>形态匹配与记忆</h3>
-    ${pen ? `<div class="plan-warn" style="margin-bottom:6px">⚠ 与踩坑案例「${esc(pen.m.sname)} ${pen.m.date}」形态相似 ${(pen.sim * 100).toFixed(1)}%，综合评分已打低 −${pen.pen} 分（原始最高 ${raw} → 有效 ${Math.max(0, raw - pen.pen)}）</div>` : ''}
+    ${pen ? `<div class="plan-warn" style="margin-bottom:6px">⚠ 与${pen.m.builtin ? '内置' : ''}踩坑案例「${esc(pen.m.sname)} ${pen.m.date}」形态相似 ${(pen.sim * 100).toFixed(1)}%，综合评分已打低 −${pen.pen} 分（原始最高 ${raw} → 有效 ${Math.max(0, raw - pen.pen)}）</div>` : ''}
     <div style="font-size:12px;color:var(--muted);margin-bottom:2px">与经典模板的形态相似度（近20根K线）</div>
     ${posHtml}
     <div class="detail-row"><span class="detail-key">形态截止日 <span style="font-size:10px;color:var(--muted)">（在K线图上点某天可改）</span></span><span class="detail-val" id="mem-date-txt">${info.date}${sigDateTag(info)}</span></div>
@@ -1604,7 +1607,7 @@ function renderMemCard() {
       <button class="btn btn-ghost btn-sm" style="flex:1" onclick="savePosTemplate()">⭐ 存为经典模板</button>
       <button class="btn btn-ghost btn-sm" style="flex:1;color:var(--red);border-color:var(--red)" onclick="saveNegMemory()">📉 记为踩坑（表现差）</button>
     </div>
-    <div class="plan-note">经典模板用于对比相似度；踩坑记忆会把相似股票的综合评分打低（相似度≥${Math.round(NEG_THRESH * 100)}% 开始扣分，最多 −18）。两种记忆都存在本机浏览器，可在「模板」页查看/点击回看当时K线或删除。</div>
+    <div class="plan-note">经典模板用于对比相似度；踩坑记忆（含内置踩坑图形）会把相似股票的综合评分打低（相似度≥${Math.round(NEG_THRESH * 100)}% 开始扣分，最多 −18）。自建记忆保存在本机浏览器，可在「模板」页查看/点击回看当时K线或删除（内置模板与内置踩坑不可删除）。</div>
   </div>`;
   const sel = $('tpl-type');
   if (sel) { const b = bestLabel(r); if ([...sel.options].some(o => o.value === b)) sel.value = b; }
@@ -1625,7 +1628,7 @@ function savePosTemplate() {
 function saveNegMemory() {
   if (!currentDetail || !kState || !kState.day) return;
   const info = currentSigInfo(); if (!info) return;
-  if (negMemory.some(m => m.code === currentDetail.c && m.date === info.date)) { showToast('该形态已在踩坑记忆中'); return; }
+  if (allNegMemories().some(m => m.code === currentDetail.c && m.date === info.date)) { showToast('该形态已在踩坑记忆中（含内置）'); return; }
   negMemory.push({ id: Date.now().toString(36), code: currentDetail.c, sname: currentDetail.n, date: info.date, sig: info.enc });
   saveMem();
   showToast('已记入踩坑：以后遇到相似形态会打低评分');
@@ -1846,7 +1849,7 @@ function toggleWatch() {
 // ===== 模板页（经典模板 / 走好图形 / 踩坑走坏图形） =====
 function setTplTab(t) { tplTab = t; renderTemplate(); }
 function tplRowHtml(o) {
-  const tagCls = o.kind === 'neg' ? 'r' : o.kind === 'pos' ? 'y' : 'b';
+  const tagCls = (o.kind === 'neg' || o.kind === 'bneg') ? 'r' : o.kind === 'pos' ? 'y' : 'b';
   return `<div class="tpl-row" onclick="openTemplateStock('${o.kind}','${esc(o.id)}')">
     <div class="tpl-row-main">
       <div class="tpl-row-title"><span class="tag ${tagCls}">${esc(o.type || '模板')}</span>${esc(o.name || o.sname || o.code)}<span class="tpl-code">${esc(o.code)}</span></div>
@@ -1860,13 +1863,15 @@ function tplRowHtml(o) {
 function renderTemplate() {
   const box = $('template-content'), seg = $('tpl-seg'); if (!box) return;
   const bi = window.BUILTIN_TEMPLATES || [];
-  const counts = { all: bi.length + posTemplates.length + negMemory.length, builtin: bi.length, pos: posTemplates.length, neg: negMemory.length };
+  const bneg = window.BUILTIN_NEG_MEMORY || [];
+  const counts = { all: bi.length + posTemplates.length + bneg.length + negMemory.length, builtin: bi.length, pos: posTemplates.length, neg: bneg.length + negMemory.length };
   if (seg) seg.innerHTML = [['all', '全部'], ['builtin', '内置经典'], ['pos', '我的经典'], ['neg', '踩坑/走坏']].map(([k, t]) =>
     `<button class="btn btn-sm ${tplTab === k ? 'btn-primary' : 'btn-ghost'}" onclick="setTplTab('${k}')">${t} ${counts[k]}</button>`).join('');
   const badge = $('tpl-badge'); if (badge) { badge.style.display = ''; badge.textContent = `共 ${counts.all} 个`; }
   const rowBuiltin = bi.map(t => tplRowHtml({ kind: 'builtin', id: t.id, type: t.type, name: t.name, code: t.code, sname: t.sname, date: t.date, meta: t.meta }));
   const rowPos = posTemplates.map(t => tplRowHtml({ kind: 'pos', id: t.id, type: t.type || '经典', name: t.name, code: t.code, sname: t.sname, date: t.date, meta: '我的经典/走好图形', del: true }));
-  const rowNeg = negMemory.map(m => tplRowHtml({ kind: 'neg', id: m.id, type: '踩坑', name: m.sname, code: m.code, sname: m.sname, date: m.date, meta: '走坏图形 · 相似形态打分打低', del: true }));
+  const rowNeg = bneg.map(m => tplRowHtml({ kind: 'bneg', id: m.id, type: '踩坑', name: m.name, code: m.code, sname: m.sname, date: m.date, meta: m.meta || '内置踩坑图形 · 相似形态打分打低' }))
+    .concat(negMemory.map(m => tplRowHtml({ kind: 'neg', id: m.id, type: '踩坑', name: m.sname, code: m.code, sname: m.sname, date: m.date, meta: '走坏图形 · 相似形态打分打低', del: true })));
   const sec = (icon, title, arr, empty) => `<div class="tpl-head">${icon} ${title} <span>${arr.length} 个 · 点击查看当时K线与量价</span></div>` +
     (arr.length ? arr.join('') : `<div class="tpl-empty">${empty}</div>`);
   let html = '';
@@ -1878,7 +1883,8 @@ function renderTemplate() {
 function tplNavItems() {
   const bi = (window.BUILTIN_TEMPLATES || []).map(t => ({ code: t.code, templateKind: 'builtin', templateId: t.id }));
   const pos = posTemplates.map(t => ({ code: t.code, templateKind: 'pos', templateId: t.id }));
-  const neg = negMemory.map(m => ({ code: m.code, templateKind: 'neg', templateId: m.id }));
+  const bneg = (window.BUILTIN_NEG_MEMORY || []).map(m => ({ code: m.code, templateKind: 'bneg', templateId: m.id }));
+  const neg = bneg.concat(negMemory.map(m => ({ code: m.code, templateKind: 'neg', templateId: m.id })));
   let arr = [];
   if (tplTab === 'all' || tplTab === 'builtin') arr = arr.concat(bi);
   if (tplTab === 'all' || tplTab === 'pos') arr = arr.concat(pos);
@@ -1893,6 +1899,9 @@ function openTemplateStock(kind, id, navIdx) {
   } else if (kind === 'pos') {
     t = posTemplates.find(x => x.id === id);
     if (t) label = `我的经典/走好 · ${t.type || '模板'} · ${t.name}`;
+  } else if (kind === 'bneg') {
+    t = (window.BUILTIN_NEG_MEMORY || []).find(x => x.id === id);
+    if (t) label = `内置踩坑 · ${t.name || '踩坑'} · ${t.sname || ''} ${t.date || ''}`;
   } else {
     t = negMemory.find(x => x.id === id);
     if (t) label = `踩坑/走坏 · ${t.sname || ''} ${t.date || ''}`;
@@ -2368,6 +2377,29 @@ function reviewInsights(L, thr) {
   sig.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
   return { n, baseGood, baseBad, baseAvg, dims, sig };
 }
+// ===== 策略页底部：经验教训回顾（图文卡片，可整段隐藏，状态存本机） =====
+function stratLessonsHidden() { return localStorage.getItem('stratLessonsHidden') === '1'; }
+function toggleStratLessons() { localStorage.setItem('stratLessonsHidden', stratLessonsHidden() ? '0' : '1'); renderStratLessons(); }
+function renderStratLessons() {
+  const box = $('strat-lessons'); if (!box) return;
+  const ls = LESSONS.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const hidden = stratLessonsHidden();
+  const head = `<div class="sl-head"><h2>📖 经验教训回顾</h2><span class="sl-count">${ls.length} 条 · 来自真实复盘与踩坑</span><button class="btn btn-ghost btn-sm sl-toggle" onclick="toggleStratLessons()">${hidden ? '展开 ▼' : '收起 ▲'}</button></div>`;
+  if (hidden) { box.innerHTML = head; return; }
+  const cards = ls.map(l => {
+    const tcls = l.type === '经验' ? 'b' : 'y';
+    return `<div class="sl-card">
+    ${l.img ? `<a class="sl-img-link" href="${esc(l.img)}" target="_blank" rel="noopener"><img class="sl-img" loading="lazy" src="${esc(l.img)}" alt="${esc(l.stock || '')} ${esc(l.title || '经验教训')}"></a>` : ''}
+    <div class="sl-body">
+      <div class="sl-meta"><span class="tag ${tcls}" style="font-size:10px">${esc(l.type || '教训')}</span>${l.stock ? `<b style="color:var(--text)">${esc(l.stock)}${l.code ? ' ' + esc(l.code) : ''}</b>` : ''}<span>${esc(l.date || '')}</span></div>
+      <div class="sl-title">${esc(l.title || '')}</div>
+      <div class="sl-text">${esc(l.text || '')}</div>
+      ${(l.tags || []).length ? `<div class="tag-row sl-tags">${l.tags.map(t => `<span class="tag" style="font-size:10px">${esc(t)}</span>`).join('')}</div>` : ''}
+    </div>
+  </div>`;
+  }).join('');
+  box.innerHTML = head + (ls.length ? `<div class="sl-list">${cards}</div>` : `<div class="tpl-empty">暂无经验教训</div>`);
+}
 function loadReview() {
   if (reviewLoading) return;
   reviewLoading = true;
@@ -2384,6 +2416,7 @@ function loadReview() {
       reviewLoading = false;
       if ($('page-review') && $('page-review').classList.contains('active')) renderReview();
       if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+      renderStratLessons();
       const dd = $('disc-detail');
       if (dd && currentDetail) dd.innerHTML = discDetailHtml(currentDetail);
     });

@@ -144,6 +144,21 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .strat-section{margin:12px 12px 0}
 .strat-section h2{font-size:15px;font-weight:700;margin-bottom:8px;padding-top:4px}
 .strat-section p{font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:8px}
+/* 策略页底部经验教训回顾 */
+.strat-lessons{margin:14px 12px 24px}
+.sl-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.sl-head h2{font-size:15px;font-weight:700;margin:0}
+.sl-count{font-size:11px;color:var(--muted)}
+.sl-toggle{margin-left:auto;flex:none}
+.sl-list{display:flex;flex-direction:column;gap:10px}
+.sl-card{background:var(--bg2);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.sl-img-link{display:block;background:#0d1117;border-bottom:1px solid var(--border)}
+.sl-img{display:block;width:100%;height:auto;max-height:260px;object-fit:cover}
+.sl-body{padding:10px 12px 12px}
+.sl-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-bottom:4px}
+.sl-title{font-size:14px;font-weight:600;line-height:1.45;margin-bottom:5px}
+.sl-text{font-size:12px;color:var(--muted);line-height:1.7;white-space:pre-wrap}
+.sl-tags{margin-top:7px;margin-bottom:0}
 .table-wrap{overflow-x:auto;margin-bottom:8px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{background:var(--bg3);color:var(--muted);font-weight:600;padding:7px 10px;text-align:left;
@@ -363,6 +378,7 @@ tr:last-child td{border:none}
     <button class="btn btn-ghost btn-sm" onclick="exportStratImage()">🖼 导出图片</button>
   </div>
   <div id="strat-content"></div>
+  <div id="strat-lessons" class="strat-lessons"></div>
 </div>
 
 <!-- ===== 复盘验证 ===== -->
@@ -522,6 +538,7 @@ function renderStrat(key){
         </table></div>`:''}
       </div>`).join('')}
   </div>`;
+  if (typeof renderStratLessons === 'function') renderStratLessons();
 }
 
 function stratTableLines(table){
@@ -710,7 +727,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '46';
+  var V = '47';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
