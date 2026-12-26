@@ -252,6 +252,9 @@ tr:last-child td{border:none}
 .disc-amv.weak{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.08)}
 .disc-amv b{font-size:12px}
 .disc-amv .amv5{font-weight:600;color:var(--text)}
+.disc-hot{margin:0 12px 8px;padding:8px 10px;border-radius:10px;font-size:12px;line-height:1.5;border:1px solid rgba(245,158,11,.55);background:rgba(245,158,11,.08);display:flex;flex-wrap:wrap;gap:3px 8px;align-items:baseline}
+.disc-hot b{font-size:12px;color:var(--yellow)}
+.disc-hot .hot-bonus{color:var(--muted);font-size:11px}
 .macro-row{font-size:12px;line-height:1.55;padding:4px 0;border-top:1px dashed var(--border)}
 .macro-row:first-child{border-top:0}
 .macro-row .tag{font-size:10px;padding:1px 6px;margin-right:4px}
@@ -318,6 +321,23 @@ tr:last-child td{border:none}
 .ff-big{flex-shrink:0;font-size:14px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;padding-top:1px;white-space:nowrap}
 .ff-up{color:var(--red)!important} .ff-down{color:var(--green)!important} .ff-flat{color:var(--muted)!important}
 .ff-foot{font-size:11px;color:var(--muted);line-height:1.6;margin:6px 14px 12px}
+.hot-card .hot-cols{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+@media(max-width:520px){.hot-card .hot-cols{grid-template-columns:1fr}}
+.hot-col{background:var(--bg3);border-radius:8px;padding:8px 9px;min-width:0}
+.hot-col-h{font-size:11px;font-weight:600;color:var(--text);margin-bottom:4px}
+.hot-row{display:flex;align-items:baseline;gap:5px;font-size:11px;line-height:1.8;color:var(--muted)}
+.hot-rank{width:14px;flex-shrink:0;color:var(--muted)}
+.hot-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.hot-days{flex-shrink:0;font-size:10px;color:var(--muted)}
+.hot-row b{flex-shrink:0;font-weight:600;white-space:nowrap}
+.hot-empty{font-size:11px;color:var(--muted)}
+.hot-meta{font-size:11px;color:var(--muted);line-height:1.7;margin-bottom:4px}
+.hot-meta b{color:var(--text)}
+.hot-hist{margin-top:6px;font-size:11px;color:var(--muted)}
+.hot-hist>summary{cursor:pointer;color:var(--blue);font-size:11px}
+.hot-day{margin-top:5px;background:var(--bg3);border-radius:6px;padding:5px 8px;font-size:11px;line-height:1.7}
+.hot-day summary{cursor:pointer;color:var(--text)}
+.hot-day-list{margin-top:3px;color:var(--muted)}
 #flow-ctrl{gap:5px}
 #flow-ctrl .kbtn{padding:4px 8px}
 </style>
@@ -337,6 +357,7 @@ tr:last-child td{border:none}
   <div id="macro-card"></div>
   <div id="market-card"></div>
   <div id="disc-amv"></div>
+  <div id="disc-hot"></div>
   <div class="row2 disc-row">
     <label id="lbl-high80" title="个人账本：任一策略≥80的回合胜率49%、平均收益+1.27%"><input type="checkbox" id="f-high80" onchange="renderPick()"> <span id="lbl-high80-txt">仅任一策略≥80</span></label>
     <label title="剔除 J&lt;0 且当日下跌且放量（今量≥前20日均量1.5倍），或放量大阴线（阴线实体跌幅≥3%且放量1.5倍）；J&lt;0 但缩量/收涨不一律剔除"><input type="checkbox" id="f-dive" onchange="renderPick()"> 不接飞刀（J&lt;0放量续跌/放量大阴线）</label>
@@ -414,6 +435,7 @@ tr:last-child td{border:none}
   <div class="hdr"><h1>💰 资金流向</h1><span class="badge" id="flow-badge" style="background:var(--bg3);color:var(--muted);display:none"></span></div>
   <div class="seg" id="flow-seg"></div>
   <div class="seg" id="flow-ctrl" style="padding-top:0"></div>
+  <div id="flow-hot"></div>
   <div id="flow-content"></div>
 </div>
 
@@ -1033,7 +1055,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '52';
+  var V = '53';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页

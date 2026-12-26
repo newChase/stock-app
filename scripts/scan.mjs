@@ -233,6 +233,9 @@ if (!LIMIT) {
     execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'amv.mjs')], { stdio: 'inherit', timeout: 5 * 60 * 1000 });
   } catch (e) { console.warn('活跃市值计算失败（不影响评分数据）:', e.message); }
   try {
+    execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'hotflow.mjs')], { stdio: 'inherit', timeout: 5 * 60 * 1000 });
+  } catch (e) { console.warn('多头资金热点记录失败（不影响评分数据）:', e.message); }
+  try {
     execFileSync(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'review.mjs')], { stdio: 'inherit', timeout: 60 * 1000 });
   } catch (e) { console.warn('复盘验证失败（不影响评分数据）:', e.message); }
 }

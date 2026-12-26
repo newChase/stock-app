@@ -310,7 +310,8 @@ function itemHtml(r, sc, label) {
   const planLine = (sl != null && tgUse != null && r.p > 0)
     ? `<div class="ri-plan">买点 <span>¥${r.p.toFixed(2)}</span>　止损 <span class="plan-bad">¥${sl.toFixed(2)}</span>（${((sl / r.p - 1) * 100).toFixed(1).replace('-', '−')}%）　止盈 <span class="plan-ok">¥${tgUse.toFixed(2)}</span>（+${((tgUse / r.p - 1) * 100).toFixed(1)}%）${planRr != null ? `　盈亏比 <b>${planRr}:1</b>` : ''}</div>` : '';
   const distTag = r.dh ? `<span class="tag r">主力出货·否决</span>` : (r.dm ? `<span class="tag r">出货警告 −${r.dm * 30}</span>` : '');
-  const extraTags = distTag + (pen ? `<span class="tag r">踩坑相似 打分−${pen.pen}</span>` : '') +
+  const hotTag = (r.hb && r.hb.length) ? `<span class="tag y" title="${esc(r.hb.join(' / '))}（多头资金热点，相关策略 +${r.ho || 5} 分）">🔥多头热点 +${r.ho || 5}</span>` : '';
+  const extraTags = distTag + hotTag + (pen ? `<span class="tag r">踩坑相似 打分−${pen.pen}</span>` : '') +
     tr.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
     fu.tags.map(g => `<span class="tag ${g.cls}">${esc(g.t)}</span>`).join('') +
     discTags(r) +
@@ -485,6 +486,8 @@ function renderPick() {
   const el = $('pick-list');
   const amvBox = $('disc-amv');
   if (amvBox) amvBox.innerHTML = discAmvHtml();
+  const hotBoxPick = $('disc-hot');
+  if (hotBoxPick) hotBoxPick.innerHTML = discHotHtml();
   const tipBox = $('open-tip');
   if (tipBox) tipBox.innerHTML = openTipHtml();
   syncHigh80Label();
@@ -1743,12 +1746,16 @@ function openDetail(code, opts) {
       if (avGen) parts.push(adjItem(avTxt(avGen), avGen));
       if (avB2 !== avGen) parts.push(adjItem('B2：' + (avB2 ? avTxt(avB2) : '多头趋势分不适用 B2'), avB2));
     }
+    if (r.ho) {
+      parts.push(`<div style="font-size:11px;color:var(--muted);margin:6px 0 2px">多头资金热点优先（活跃市值多头期间记录，B1/B2/B3/砖型图/单针下20；主线突破不参与）</div>` + adjItem(`多头资金热点：${(r.hb || []).join('、')}`, r.ho));
+    }
     return parts.length ? parts.join('') : `<div class="plan-note" style="margin-top:6px">资金流、筹码与活跃市值未触发加减分</div>`;
   })();
   const adjNote = (() => {
     const b2fa = r.fa2 != null ? r.fa2 : (r.fa || 0), genfa = r.fa || 0; const bits = [];
     if (genfa || b2fa) bits.push(`资金筹码调整 ${genfa >= 0 ? '+' : ''}${genfa}${b2fa !== genfa ? '（B2 ' + (b2fa >= 0 ? '+' : '') + b2fa + '）' : ''}`);
     if (avGen || avB2) bits.push(`活跃市值调整 ${avGen >= 0 ? '+' : ''}${avGen}${avB2 !== avGen ? '（B2 ' + (avB2 >= 0 ? '+' : '') + avB2 + '）' : ''}`);
+    if (r.ho) bits.push(`多头资金热点 +${r.ho}`);
     return bits.length ? '；' + bits.join('；') : '';
   })();
   const DIST_NAMES = { 1: '方式一：加速后放天量阴线', 2: '方式二：次高点巨量阴线', 3: '方式三：连续阶梯放量下跌', 4: '方式四：双头双放量阴线', 5: '方式五：顶部绿长红短', 6: '方式六：高位放量阴线' };
@@ -1820,6 +1827,7 @@ function openDetail(code, opts) {
     <div class="card" style="margin:0 0 12px">
       <h3>基本信息</h3>
       <div class="detail-row"><span class="detail-key">所属行业</span><span class="detail-val">${esc(industryOf(r.c) || '—')}</span></div>
+      ${(r.hb && r.hb.length) ? `<div class="detail-row"><span class="detail-key">多头资金热点</span><span class="detail-val" style="color:var(--yellow)">🔥 ${r.hb.map(esc).join('、')} +${r.ho || 0} 分（B1/B2/B3/单针/砖型）</span></div>` : ''}
       <div class="detail-row"><span class="detail-key">周线位置</span><span class="detail-val">${WEEK_TXT[r.w] || '数据不足'}</span></div>
       <div class="detail-row"><span class="detail-key">白线&gt;黄线</span><span class="detail-val">${r.y ? '✅ 是' : '❌ 否'}</span></div>
       <div class="detail-row"><span class="detail-key">KDJ-J值</span><span class="detail-val">${r.j.toFixed(1)}</span></div>
@@ -2567,6 +2575,69 @@ function renderReview() {
   box.innerHTML = amvCardHtml() + statsHtml + insHtml + listHtml('✅ 走好（次日收盘上涨）', 'var(--red)', L.good, 'good') + listHtml(`👀 观察区（跌 0~${badPct}%）`, 'var(--yellow)', L.watch, 'watch') + listHtml(`❌ 走坏（次日收盘跌 ≥ ${badPct}%）`, 'var(--green)', L.bad, 'bad');
 }
 
+// ===== 活跃市值多头区间资金热点（hotflow.json） =====
+let HOT = null, hotLoading = null;
+function loadHotflow() {
+  if (HOT || hotLoading) return hotLoading;
+  hotLoading = fetch('hotflow.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { HOT = j || null; })
+    .catch(() => { HOT = null; })
+    .finally(() => {
+      hotLoading = null;
+      renderHotBox();
+      if ($('page-pick') && $('page-pick').classList.contains('active')) renderPick();
+    });
+  return hotLoading;
+}
+function hotFlowHtml() {
+  if (!HOT) return `<div class="card ff-card"><h3>🔥 多头资金热点记录</h3><div class="plan-note">${hotLoading ? '加载中…' : '暂无热点记录数据（等待数据更新）'}</div></div>`;
+  const st = HOT.status || {}, hot = HOT.hot || {}, hist = Array.isArray(HOT.history) ? HOT.history : [];
+  const cfg = HOT.config || {}, bonus = cfg.bonus || 5;
+  const badge = st.active ? `<span class="tag g">生效中</span>` : (st.lastBullDate ? `<span class="tag r">已过期</span>` : `<span class="tag y">等待多头区间</span>`);
+  const meta = [];
+  if (st.lastBullDate) meta.push(`最后多头日 <b>${esc(st.lastBullDate)}</b>`);
+  if (st.bullDayCount) meta.push(`已记录多头日 <b>${st.bullDayCount}</b> 天`);
+  if (st.active) meta.push(`有效剩余 <b>${st.remainingTradingDays}</b> 个交易日`);
+  if (st.amvDate) meta.push(`AMV ${esc(st.amvDate)} ${st.amvRegime === 1 ? '多头区间' : st.amvRegime === -1 ? '空头区间' : '中性'}${st.amvChg != null ? `（${(+st.amvChg) > 0 ? '+' : ''}${(+st.amvChg).toFixed(2)}%）` : ''}`);
+  if (st.recordedToday && HOT.date) meta.push(`今日 ${esc(HOT.date)} 已记录`);
+  const rows = (arr, emptyTxt) => arr.length
+    ? arr.map((x, i) => `<div class="hot-row"><span class="hot-rank">${i + 1}</span><span class="hot-name" title="${esc(x.n)}${x.lead ? ' · 领涨 ' + esc(x.lead) : ''}">${esc(x.n)}</span><span class="hot-days">${x.days}天</span><b class="${ffCls(x.sumMain)}">${ffFmt(x.sumMain)}</b></div>`).join('')
+    : `<div class="hot-empty">${emptyTxt}</div>`;
+  const cs = hot.concept || [], is = hot.industry || [];
+  const cols = (cs.length || is.length) ? `<div class="hot-cols">
+      <div class="hot-col"><div class="hot-col-h">概念 · 多头日主力净流入累计</div>${rows(cs, '暂无热点概念')}</div>
+      <div class="hot-col"><div class="hot-col-h">行业 · 多头日主力净流入累计</div>${rows(is, '暂无热点行业')}</div>
+    </div>` : '';
+  const dayList = s => {
+    const c = (s.concept || []).slice(0, 6).map(x => `${esc(x.n)} ${x.main > 0 ? '+' : ''}${(+x.main).toFixed(2)}亿`).join('、');
+    const ind = (s.industry || []).slice(0, 6).map(x => `${esc(x.n)} ${x.main > 0 ? '+' : ''}${(+x.main).toFixed(2)}亿`).join('、');
+    return `<div class="hot-day-list">概念：${c || '无'}${(s.concept || []).length > 6 ? ' 等' : ''}<br>行业：${ind || '无'}${(s.industry || []).length > 6 ? ' 等' : ''}</div>`;
+  };
+  const histHtml = hist.length ? `<details class="hot-hist"><summary>查看每个多头日的记录（${hist.length} 天）</summary>${hist.slice().reverse().map(s => `<details class="hot-day"><summary>${esc(s.date)} · AMV ${s.amvChg != null ? ((+s.amvChg) > 0 ? '+' : '') + (+s.amvChg).toFixed(2) + '%' : '—'} · 概念 ${(s.concept || []).length} / 行业 ${(s.industry || []).length}</summary>${dayList(s)}</details>`).join('')}</details>` : '';
+  const note = `规则：活跃市值处于<b>多头区间</b>（regime=1，日涨幅≥+4% 翻多、≤−2.3% 翻空）的交易日，收盘记录当日主力净流入前 ${cfg.topConcept || 10} 的概念、前 ${cfg.topIndustry || 8} 的行业（仅记录净流入为正的板块）；汇总最近 ${cfg.lookbackBullDays || 20} 个多头日的累计净流入。后续这些概念/行业里的股票触发 <b>B1 / B2 / B3 / 单针下20 / 砖型图</b> 时优先 <b>+${bonus} 分</b>（主线突破不参与；B1 封顶 75、B3 封顶 70 等原规则仍生效），最后多头日后保留 ${cfg.validAfterDays || 20} 个交易日。`;
+  return `<div class="card ff-card hot-card">
+    <h3>🔥 多头资金热点记录 ${badge} <span class="ff-ts">${esc(HOT.date || '')}</span></h3>
+    <div class="hot-meta">${meta.length ? meta.join(' · ') : '尚无多头日记录'}</div>
+    ${st.amvRegime === 1 && !st.recordedToday && HOT.date ? `<div class="hot-meta" style="color:var(--yellow)">当前 AMV 为多头区间，但今日资金流日期为 ${esc(HOT.date)}，待资金流更新后记录。</div>` : ''}
+    ${cols}
+    <div class="plan-note">${note}</div>
+    ${histHtml}
+  </div>`;
+}
+function renderHotBox() {
+  const box = $('flow-hot'); if (!box) return;
+  box.innerHTML = hotFlowHtml();
+}
+function discHotHtml() {
+  if (!HOT || !HOT.status || !HOT.status.active) return '';
+  const bonus = (HOT.config && HOT.config.bonus) || 5;
+  const cs = ((HOT.hot && HOT.hot.concept) || []).slice(0, 4).map(x => esc(x.n));
+  const is = ((HOT.hot && HOT.hot.industry) || []).slice(0, 4).map(x => esc(x.n));
+  if (!cs.length && !is.length) return '';
+  return `<div class="disc-hot"><b>🔥 多头资金热点优先</b>${cs.length ? `<span>概念：${cs.join('、')}${((HOT.hot.concept || []).length > 4 ? ' 等' : '')}</span>` : ''}${is.length ? `<span>行业：${is.join('、')}${((HOT.hot.industry || []).length > 4 ? ' 等' : '')}</span>` : ''}<span class="hot-bonus">相关个股 B1/B2/B3/单针/砖型 +${bonus} 分 · 有效剩余 ${HOT.status.remainingTradingDays} 个交易日 · 详情见资金页</span></div>`;
+}
+
 // ===== 资金流向（概念/行业板块资金流） =====
 let FF = null, ffLoading = null;
 let ffMode = 'concept', ffSort = 'main', ffDir = 1, ffLimit = 30;
@@ -2591,6 +2662,8 @@ function renderFlow() {
   const seg = $('flow-seg'), ctrl = $('flow-ctrl'), box = $('flow-content'), badge = $('flow-badge');
   if (!seg || !box) return;
   seg.innerHTML = [['concept', '概念资金'], ['industry', '行业资金']].map(([k, t]) => `<button class="btn btn-sm ${ffMode === k ? 'btn-primary' : 'btn-ghost'}" onclick="setFlowMode('${k}')">${t}</button>`).join('');
+  if (!HOT) loadHotflow();
+  renderHotBox();
   ctrl.innerHTML = FF_SORTS.map(([k, , short]) => `<span class="kbtn ${ffSort === k ? 'on' : ''}" onclick="setFlowSort('${k}')">${short || k}</span>`).join('') +
     '<span style="width:4px"></span>' +
     `<span class="kbtn ${ffDir === 1 ? 'on' : ''}" onclick="setFlowDir(1)">${ffSort === 'pct' ? '涨幅榜' : '流入榜'}</span>` +
@@ -2702,6 +2775,7 @@ async function loadData() {
     loadHolders();
     loadMacro();
     loadMarket();
+    loadHotflow();
     renderPick();
     if ($('page-search').classList.contains('active')) doSearch();
     if ($('page-watch').classList.contains('active')) renderWatch();
