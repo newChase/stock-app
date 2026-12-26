@@ -585,16 +585,39 @@ function scoreStock(dk, wk, meta){
   }
   let b2Final=Math.max(0,Math.min(100,b2));
 
-  // --- B3 score ---（v51 吸收原公式：连续2日破黄线/ST 剔除；昨日强B2、前日10日低点+J拐头、两套B3形态）
+  // --- B3 score ---（严格按原公式：昨日必须是放量阳线 B2OK，且今日满足 B3_P1 或 B3_P2，否则不是 B3）
   let b3=0, b3reasons=[], b3Vetoed=false, b3P2=false;
+  // 原公式 B2OK（昨日）：Y1 昨收>昨开（阳线）；Y2 昨日阳线实体/全天振幅>45%；Y3 昨日量>前日量×1.4（放量）
+  const yO=opens[n-2], yC=closes[n-2], yH=highs[n-2], yL=lows[n-2];
+  const yBodyRatio=(yC-yO)/(yH-yL+0.01);
+  const yVolRatio=(n>=3&&vols[n-3]>0)?vols[n-2]/vols[n-3]:0;
+  const yB2OK=n>=3 && yC>yO && yBodyRatio>0.45 && vols[n-2]>vols[n-3]*1.4;
+  // 原公式 B3_P1 / B3_P2（今日）
+  const todayRange=highs[n-1]-lows[n-1];
+  const todayBodyRatio=(lc-dk[n-1].open)/(todayRange+0.01);
+  const prevRatio=prevV>0?lv/prevV:0;
+  const fAmp=todayRange/prevC*100;
+  const ampLine=(/^(30|68|8|4)/.test(codeStr))?6:4;
+  const p1=lc>dk[n-1].open && lc>prevC*1.001 && todayBodyRatio<0.35 && prevRatio>0.25 && prevRatio<1.2 && Math.abs(chgPct)<5 && lows[n-1]>yO+(yC-yO)*0.2 && fAmp<7;
+  const p2=lc/prevC>=0.98 && lc/prevC<=1.018 && prevRatio>=0.45 && prevRatio<=0.55 && fAmp<ampLine;
+  const b3OK=p1||p2;
+  b3P2=!!p2;
   if(underYellow2(n-1)){ b3Vetoed=true; b3reasons.push({t:'连续2日收盘跌破黄线（大哥线，原公式排除）(一票否决)',v:-999}); }
   if(isST){ b3Vetoed=true; b3reasons.push({t:'ST/*ST（原公式排除）(一票否决)',v:-999}); }
+  if(!yB2OK){
+    b3Vetoed=true;
+    b3reasons.push({t:'昨日非放量阳线B2（原公式B2OK要求昨收>昨开、实体>45%波幅、量>前日1.4倍；实际'+(yC>yO?'阳线':'非阳线')+'，实体'+(yBodyRatio*100).toFixed(0)+'%，量'+yVolRatio.toFixed(2)+'x）(B3硬门槛)',v:-999});
+  }
+  if(!b3OK){
+    b3Vetoed=true;
+    b3reasons.push({t:'今日未满足B3原公式形态P1/P2（P1小阳/小十字+量0.25~1.2×昨日+低点不破昨阳20%+振幅<7%；P2涨幅-2~+1.8%+量0.45~0.55×昨日+振幅<'+ampLine+'%）(B3硬门槛)',v:-999});
+  }
   if(!b3Vetoed){
     if(isYang&&chgPct>=0&&chgPct<3){b3+=25;b3reasons.push({t:'B3小阳线('+chgPct.toFixed(1)+'%)',v:+25});}
     if(volRatio<0.8){b3+=20;b3reasons.push({t:'B3缩量('+volRatio.toFixed(1)+'x)',v:+20});}
     else{b3-=10;b3reasons.push({t:'B3未缩量('+volRatio.toFixed(1)+'x)',v:-10});}
     if(whiteAboveYellow){b3+=20;b3reasons.push({t:'白线>黄线',v:+20});}
-    if(b2Final>=50){b3+=20;b3reasons.push({t:'B2先行有效',v:+20});}
+    b3+=20;b3reasons.push({t:'昨日B2有效（放量阳线：实体'+Math.round(yBodyRatio*100)+'%>45%、量'+yVolRatio.toFixed(2)+'x>前日1.4x）',v:+20});
     if(latestJ<55&&latestJ>13){b3+=15;b3reasons.push({t:'J值回归('+latestJ.toFixed(1)+')',v:+15});}
     if(weekPos==='白线之上'){b3+=10;b3reasons.push({t:'周线白线之上',v:+10});}
     else if(weekPos==='黄线之上'){b3+=5;}
@@ -604,21 +627,8 @@ function scoreStock(dk, wk, meta){
       for(let k=refIdx-9;k<=refIdx;k++) min10=Math.min(min10,closes[k]);
       if(closes[refIdx]<=min10+1e-9 && J[n-2]>J[n-3]){b3+=5;b3reasons.push({t:'前日回踩10日低点且昨日J拐头向上（原公式B1OK）',v:+5});}
     }
-    // 原公式 B2OK：昨日阳线实体>45%波幅且量>前日1.4倍
-    if(n>=3){
-      const p2O=opens[n-2],p2C=closes[n-2],p2H=highs[n-2],p2L=lows[n-2];
-      if(p2C>p2O && (p2C-p2O)/(p2H-p2L+0.01)>0.45 && vols[n-2]>vols[n-3]*1.4){b3+=8;b3reasons.push({t:'昨日强B2（阳线实体>45%且量>前日1.4倍，原公式B2OK）',v:+8});}
-    }
-    // 原公式 B3OK：P1 小阳/小十字+量0.25~1.2×昨日+低点不破昨阳20%位置+振幅<7%；
-    // P2 涨幅-2%~+1.8%+量缩至昨日0.45~0.55倍+振幅（主板<4%/20cm<6%）
-    const b2O=opens[n-2],b2C=closes[n-2],b2Range=highs[n-1]-lows[n-1];
-    const fAmp=(highs[n-1]-lows[n-1])/prevC*100;
-    const prevRatio=prevV>0?lv/prevV:0;
-    const ampLine=(/^(30|68|8|4)/.test(codeStr))?6:4;
-    const p1=lc>dk[n-1].open && lc>prevC*1.001 && (lc-dk[n-1].open)/(b2Range+0.01)<0.35 && prevRatio>0.25 && prevRatio<1.2 && Math.abs(chgPct)<5 && lows[n-1]>b2O+(b2C-b2O)*0.2 && fAmp<7;
-    const p2=lc/prevC>=0.98 && lc/prevC<=1.018 && prevRatio>=0.45 && prevRatio<=0.55 && fAmp<ampLine;
-    b3P2=!!p2;
-    if(p1||p2){b3+=8;b3reasons.push({t:'B3原公式形态'+(p1?'P1':'P2')+'（'+(p1?'小阳/小十字+量0.25~1.2×昨日+低点不破昨阳20%+振幅<7%':'涨幅-2~+1.8%+量0.45~0.55×昨日+振幅<'+ampLine+'%')+'）',v:+8});}
+    // 原公式 B3OK（硬门槛已满足，这里给出原因与 +8）
+    b3+=8;b3reasons.push({t:'B3原公式形态'+(p1?'P1':'P2')+'（'+(p1?'小阳/小十字+量0.25~1.2×昨日+低点不破昨阳20%+振幅<7%':'涨幅-2~+1.8%+量0.45~0.55×昨日+振幅<'+ampLine+'%')+'）',v:+8});
   }
   let b3Final=b3Vetoed?0:Math.max(0,Math.min(100,b3));
 
