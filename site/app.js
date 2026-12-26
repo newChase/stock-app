@@ -1530,6 +1530,7 @@ function renderPlanCard() {
 
 // ===== 形态记忆：经典模板相似度 + 踩坑记忆（保存在本机浏览器） =====
 const POS_SHOW = 0.84;       // 与经典模板相似度 ≥ 此值，列表显示"≈模板名 xx%"（含10个内置B1模板后校准：≥0.84 全市场93只）
+const SHOW_AFTER_DAYS = 5;   // 模板/经验教训回看：展示截止日后再看多少个交易日
 const NEG_THRESH = 0.86;     // 与踩坑案例相似度 ≥ 此值开始扣分（校准：随机两只中位 0.63，前1%约0.88）
 let posTemplates = JSON.parse(localStorage.getItem('posTemplates') || '[]');   // [{id,name,type,code,sname,date,sig}]
 let negMemory = JSON.parse(localStorage.getItem('negMemory') || '[]');         // [{id,code,sname,date,sig}]
@@ -1713,8 +1714,8 @@ function openDetail(code, opts) {
   const templateLabel = (opts && opts.templateLabel) || '';
   const templateDate = (opts && opts.templateDate) || '';
   const lessonLabel = (opts && opts.lessonLabel) || '';
-  const lessonAfter = Math.max(0, +(opts && opts.afterDays) || 0);
-  const lessonMark = (opts && opts.lessonMark) || '';
+  const afterDays = Math.max(0, +(opts && opts.afterDays) || 0);
+  const markLabel = (opts && opts.markLabel) || (opts && opts.lessonMark) || '';
   planIdx = -1;
   const navPos = detailNav ? `<span class="sheet-pos">${detailNav.idx + 1}/${detailNav.items.length}</span>` : '';
   $('sheet-title').innerHTML = `${esc(r.n)} ${r.c}${navPos ? ' ' + navPos : ''}`;
@@ -1778,8 +1779,8 @@ function openDetail(code, opts) {
     </div>`;
   }).join('');
   $('sheet-body').innerHTML = `
-    ${templateLabel ? `<div class="tpl-banner">🧩 模板回看：${esc(templateLabel)}${templateDate ? ' · 截止 ' + esc(templateDate) : ''}（K线/量价/技术指标截止该日；评分与资金筹码为最新扫描数据）</div>` : ''}
-    ${lessonLabel ? `<div class="tpl-banner lesson-banner">📖 经验教训回看：${esc(lessonLabel)}（${lessonAfter ? `K线/量价/技术指标展示到教训日后 ${lessonAfter} 个交易日（橙色虚线为${esc(lessonMark || '教训日')}）；` : 'K线/量价/技术指标截止该教训日；'}评分与资金筹码为最新扫描数据）</div>` : ''}
+    ${templateLabel ? `<div class="tpl-banner">🧩 模板回看：${esc(templateLabel)}${templateDate && !templateLabel.includes(templateDate) ? ' · 模板日 ' + esc(templateDate) : ''}（${afterDays ? `K线/量价/技术指标展示到模板日后 ${afterDays} 个交易日（橙色虚线为${esc(markLabel || '模板日')}）；` : 'K线/量价/技术指标截止该日；'}评分与资金筹码为最新扫描数据）</div>` : ''}
+    ${lessonLabel ? `<div class="tpl-banner lesson-banner">📖 经验教训回看：${esc(lessonLabel)}（${afterDays ? `K线/量价/技术指标展示到教训日后 ${afterDays} 个交易日（橙色虚线为${esc(markLabel || '教训日')}）；` : 'K线/量价/技术指标截止该教训日；'}评分与资金筹码为最新扫描数据）</div>` : ''}
     <div style="display:flex;align-items:center;gap:16px;padding:8px 2px 16px">
       <div>
         <div style="font-size:28px;font-weight:700">¥${r.p.toFixed(2)}</div>
@@ -1808,7 +1809,7 @@ function openDetail(code, opts) {
       </div>
       <div id="kline-info" class="k-info">K线加载中…</div>
       <canvas id="kline-canvas" style="width:100%;height:300px;display:block;touch-action:pan-y"></canvas>
-      <div id="kline-err" style="display:none;text-align:center;padding:8px 0"><button class="btn btn-ghost btn-sm" onclick="initKline('${r.c}', '${esc(focusDate || '')}', ${trimKline ? 'true' : 'false'}, ${lessonAfter}, '${esc(lessonMark)}')">重新加载K线</button></div>
+      <div id="kline-err" style="display:none;text-align:center;padding:8px 0"><button class="btn btn-ghost btn-sm" onclick="initKline('${r.c}', '${esc(focusDate || '')}', ${trimKline ? 'true' : 'false'}, ${afterDays}, '${esc(markLabel)}')">重新加载K线</button></div>
       <div id="kline-sub-bar" class="k-sub-bar"></div>
       <div id="kline-subs">${KLINE_SUBS.map(s => `<div class="k-sub" id="sub-${s.id}">
         <div class="k-sub-h"><b>${s.name}</b><span class="k-sub-v" id="sub-${s.id}-v">--</span><button class="k-sub-hide" onclick="toggleKSub('${s.id}',false)" title="隐藏此副图">隐藏</button></div>
@@ -1854,7 +1855,7 @@ function openDetail(code, opts) {
     ${reasonsHtml}`;
   $('detail-sheet').classList.add('open');
   const sbody = $('sheet-body'); if (sbody) sbody.scrollTop = 0;
-  initKline(code, focusDate, trimKline, lessonAfter, lessonMark);
+  initKline(code, focusDate, trimKline, afterDays, markLabel);
 }
 function closeSheet() {
   $('detail-sheet').classList.remove('open');
@@ -1881,7 +1882,7 @@ function tplRowHtml(o) {
   return `<div class="tpl-row" onclick="openTemplateStock('${o.kind}','${esc(o.id)}')">
     <div class="tpl-row-main">
       <div class="tpl-row-title"><span class="tag ${tagCls}">${esc(o.type || '模板')}</span>${esc(o.name || o.sname || o.code)}<span class="tpl-code">${esc(o.code)}</span></div>
-      <div class="tpl-row-meta">${esc(o.sname || '')}${o.date ? ' · 截止 ' + esc(o.date) : ''}${o.meta ? ' · ' + esc(o.meta) : ''}</div>
+      <div class="tpl-row-meta">${esc(o.sname || '')}${o.date ? ' · 模板日 ' + esc(o.date) : ''}${o.meta ? ' · ' + esc(o.meta) : ''}</div>
     </div>
     ${o.del
       ? `<button class="btn btn-ghost btn-sm tpl-del" onclick="event.stopPropagation();del${o.kind === 'neg' ? 'NegMemory' : 'PosTemplate'}('${esc(o.id)}')">删除</button>`
@@ -1947,10 +1948,10 @@ function openTemplateStock(kind, id, navIdx) {
   const code = t.code, name = t.sname || t.name || code, date = t.date || '';
   const r = DATA && DATA.stocks.find(x => x.c === code);
   if (r) {
-    openDetail(code, { focusDate: date || null, trimKline: !!date, templateLabel: label, templateDate: date, keepNav: true, navIdx: navIdx != null ? navIdx : undefined });
+    openDetail(code, { focusDate: date || null, trimKline: !!date, templateLabel: label, templateDate: date, afterDays: date ? SHOW_AFTER_DAYS : 0, markLabel: date ? '模板日' : '', keepNav: true, navIdx: navIdx != null ? navIdx : undefined });
     return;
   }
-  openHistoryStock(code, name, date, label, navIdx);
+  openHistoryStock(code, name, date, label, navIdx, date ? SHOW_AFTER_DAYS : 0, date ? '模板日' : '');
 }
 function openHistoryStock(code, name, date, label, navIdx, afterDays, markLabel) {
   if (detailNav && navIdx != null && navIdx >= 0 && navIdx < detailNav.items.length) detailNav.idx = navIdx;
@@ -1961,7 +1962,7 @@ function openHistoryStock(code, name, date, label, navIdx, afterDays, markLabel)
   $('sheet-title').innerHTML = `${esc(name || code)} ${code}${navPos ? ' ' + navPos : ''}`;
   updateDetailNavButtons();
   const wb = $('watch-btn'); if (wb) wb.style.display = 'none';
-  $('sheet-body').innerHTML = `<div class="tpl-banner${isLesson ? ' lesson-banner' : ''}">${isLesson ? '📖 经验教训回看' : '🧩 模板回看'}：${esc(label || '模板')}${date ? ' · 截止 ' + esc(date) : ''}${afterN ? ` · 展示到教训日后 ${afterN} 个交易日` : ''}（该股不在最新扫描结果中，仅显示历史K线量价/技术指标）</div>
+  $('sheet-body').innerHTML = `<div class="tpl-banner${isLesson ? ' lesson-banner' : ''}">${isLesson ? '📖 经验教训回看' : '🧩 模板回看'}：${esc(label || '模板')}${date ? ` · ${isLesson ? '教训日' : '模板日'} ` + esc(date) : ''}${afterN ? ` · 展示到${esc(ml || (isLesson ? '教训日' : '模板日'))}后 ${afterN} 个交易日（橙色虚线为${esc(ml || (isLesson ? '教训日' : '模板日'))}）` : ''}（该股不在最新扫描结果中，仅显示历史K线量价/技术指标）</div>
     <div class="card" style="margin:0 0 12px;padding:12px 10px 10px">
       <div style="display:flex;align-items:baseline;gap:8px;padding:0 4px 4px">
         <h3 style="margin:0">K线走势</h3>
@@ -2416,8 +2417,8 @@ function openLessonKline(id) {
   const label = `${l.stock || l.code} ${l.code}${kd ? ' · 教训日 ' + kd : ''}${l.title ? ' · ' + l.title : ''}`;
   const r = DATA && DATA.stocks.find(x => x.c === l.code);
   detailNav = null;
-  if (r) { openDetail(l.code, { focusDate: kd || null, trimKline: !!kd, lessonLabel: label, afterDays: 5, lessonMark: '教训日' }); return; }
-  openHistoryStock(l.code, l.stock || l.code, kd, `经验教训 · ${label}`, undefined, 5, '教训日');
+  if (r) { openDetail(l.code, { focusDate: kd || null, trimKline: !!kd, lessonLabel: label, afterDays: SHOW_AFTER_DAYS, markLabel: '教训日' }); return; }
+  openHistoryStock(l.code, l.stock || l.code, kd, `经验教训 · ${label}`, undefined, SHOW_AFTER_DAYS, '教训日');
 }
 function renderStratLessons() {
   const box = $('strat-lessons'); if (!box) return;
