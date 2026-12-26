@@ -548,45 +548,58 @@ function scoreStock(dk, wk, meta){
   const b1Vetoed=b1cur.vetoed;
   let b1Final=b1cur.score;
 
+  // B2 打分函数：可按任意交易日 idx 计算（当前 B2 评分 / B3 判断“昨日是否为有效 B2 票”）
+  const evalB2=(idx, wp)=>{
+    const rs=[]; let s=0;
+    const isY=closes[idx]>=opens[idx];
+    const cp=idx>0?(closes[idx]-closes[idx-1])/closes[idx-1]*100:0;
+    const lvI=vols[idx], prevVI=idx>0?vols[idx-1]:0;
+    const avg20I=idx>=20?vols.slice(idx-20,idx).reduce((a,b)=>a+b,0)/20:(idx>0?vols.slice(0,idx).reduce((a,b)=>a+b,0)/Math.max(1,idx):1);
+    const vrI=avg20I>0?lvI/avg20I:1;
+    const jI=J[idx], prevJI=idx>=1?J[idx-1]:null;
+    const wAbove=zxbx[idx]!=null&&zxhx[idx]!=null&&zxbx[idx]>zxhx[idx];
+    const prevB1=idx>=2?evalB1(idx-1, wp):{score:0,vetoed:true,j:null};
+    const prevB1Valid=idx>=2 && !prevB1.vetoed && prevB1.j<B12.B1_SOFT_J && prevB1.score>=B12.PREV_B1_MIN;
+    const core=idx>=1 && isY && cp>=B12.B2_MIN_GAIN && prevB1Valid;
+    if(core){s+=30;rs.push({t:'B1次日阳线涨幅≥'+B12.B2_MIN_GAIN+'%('+cp.toFixed(1)+'%)',v:+30});}
+    else if(isY&&cp>=B12.B2_MIN_GAIN){s+=12;rs.push({t:'阳线涨幅≥'+B12.B2_MIN_GAIN+'%但前一日非B1买点('+cp.toFixed(1)+'%)',v:+12});}
+    else if(isY&&cp>=2){s+=10;rs.push({t:'阳线涨幅2-'+B12.B2_MIN_GAIN+'%('+cp.toFixed(1)+'%)',v:+10});}
+    else{s-=20;rs.push({t:'未出现有效B2阳线',v:-20});}
+    if(vrI>=2){s+=18;rs.push({t:'倍量柱('+vrI.toFixed(1)+'x)',v:+18});}
+    else if(vrI>=1.5){s+=12;rs.push({t:'放量('+vrI.toFixed(1)+'x)',v:+12});}
+    else if(vrI>1){rs.push({t:'量能略放量/持平('+vrI.toFixed(1)+'x，不加不减)',v:0});}
+    else{s-=15;rs.push({t:'未放量('+vrI.toFixed(1)+'x)',v:-15});}
+    // 原公式 C1：今日成交量 ≥ 昨日 × 1.1
+    if(prevVI>0&&lvI>=prevVI*1.1){s+=6;rs.push({t:'今日量≥昨日1.1倍（原公式）('+(lvI/prevVI).toFixed(2)+'x)',v:+6});}
+    else{s-=6;rs.push({t:'今日量不足昨日1.1倍（原公式要求）('+(prevVI>0?(lvI/prevVI).toFixed(2):'-')+'x)',v:-6});}
+    if(jI<55){s+=12;rs.push({t:'J值<55('+jI.toFixed(1)+')',v:+12});}
+    else{s-=10;rs.push({t:'J值≥55('+jI.toFixed(1)+')',v:-10});}
+    // 原公式 C2：今日 J 值 > 昨日 J 值
+    if(prevJI!=null&&jI>prevJI){s+=8;rs.push({t:'J值向上（今'+jI.toFixed(1)+' > 昨'+prevJI.toFixed(1)+'，原公式）',v:+8});}
+    else if(prevJI!=null){s-=8;rs.push({t:'J值未向上（今'+jI.toFixed(1)+' ≤ 昨'+prevJI.toFixed(1)+'，原公式要求上升）',v:-8});}
+    // 原公式 C6：上影线 < 总波幅 30%
+    const rngI=highs[idx]-lows[idx];
+    const upperI=(highs[idx]-Math.max(closes[idx],opens[idx]))/(rngI+0.01);
+    if(upperI<0.3){s+=13;rs.push({t:'上影线<总波幅30%（原公式）',v:+13});}
+    else if(upperI>0.5){s-=10;rs.push({t:'上影线过长（≥总波幅50%）',v:-10});}
+    if(wAbove){s+=10;rs.push({t:'白线>黄线',v:+10});}
+    else{s-=10;rs.push({t:'白线<黄线',v:-10});}
+    if(wp==='白线之上'){s+=10;rs.push({t:'周线白线之上',v:+10});}
+    else if(wp==='黄线之上'){s+=5;rs.push({t:'周线黄线之上',v:+5});}
+    if(prevB1Valid){s+=10;rs.push({t:'前一日为B1买点('+prevB1.score+'分, J='+prevB1.j.toFixed(1)+')',v:+10});}
+    else{
+      const why=idx<2?'数据不足':(prevB1.vetoed?'放量大阴线/连续2日破黄线否决':(prevB1.j>=B12.B1_SOFT_J?'J='+prevB1.j.toFixed(1)+'≥'+B12.B1_SOFT_J:'得分'+prevB1.score));
+      s-=10;rs.push({t:'前一日非B1买点('+why+')',v:-10});
+    }
+    return { raw:Math.max(0,Math.min(100,s)), core, reasons:rs, isYang:isY };
+  };
+
   // --- B2 score ---
-  let b2=0; const b2reasons=[];
-  const isYang=lc>=dk[n-1].open;
-  const prevJ=n>=2?J[n-2]:null;
-  // 经验规则：B2 = B1 买点的次日，当天阳线涨幅 ≥3.8%
-  const prevB1=evalB1(n-2, weekPos);
-  const prevB1Valid=!prevB1.vetoed && prevB1.j < B12.B1_SOFT_J && prevB1.score >= B12.PREV_B1_MIN;
-  const b2Core=isYang && chgPct>=B12.B2_MIN_GAIN && prevB1Valid;
-  if(b2Core){b2+=30;b2reasons.push({t:'B1次日阳线涨幅≥'+B12.B2_MIN_GAIN+'%('+chgPct.toFixed(1)+'%)',v:+30});}
-  else if(isYang&&chgPct>=B12.B2_MIN_GAIN){b2+=12;b2reasons.push({t:'阳线涨幅≥'+B12.B2_MIN_GAIN+'%但前一日非B1买点('+chgPct.toFixed(1)+'%)',v:+12});}
-  else if(isYang&&chgPct>=2){b2+=10;b2reasons.push({t:'阳线涨幅2-'+B12.B2_MIN_GAIN+'%('+chgPct.toFixed(1)+'%)',v:+10});}
-  else{b2-=20;b2reasons.push({t:'未出现有效B2阳线',v:-20});}
-  if(volRatio>=2){b2+=18;b2reasons.push({t:'倍量柱('+volRatio.toFixed(1)+'x)',v:+18});}
-  else if(volRatio>=1.5){b2+=12;b2reasons.push({t:'放量('+volRatio.toFixed(1)+'x)',v:+12});}
-  else if(volRatio>1){b2reasons.push({t:'量能略放量/持平('+volRatio.toFixed(1)+'x，不加不减)',v:0});}
-  else{b2-=15;b2reasons.push({t:'未放量('+volRatio.toFixed(1)+'x)',v:-15});}
-  // 原公式 C1：今日成交量 ≥ 昨日 × 1.1
-  if(prevV>0&&lv>=prevV*1.1){b2+=6;b2reasons.push({t:'今日量≥昨日1.1倍（原公式）('+(lv/prevV).toFixed(2)+'x)',v:+6});}
-  else{b2-=6;b2reasons.push({t:'今日量不足昨日1.1倍（原公式要求）('+(prevV>0?(lv/prevV).toFixed(2):'-')+'x)',v:-6});}
-  if(latestJ<55){b2+=12;b2reasons.push({t:'J值<55('+latestJ.toFixed(1)+')',v:+12});}
-  else{b2-=10;b2reasons.push({t:'J值≥55('+latestJ.toFixed(1)+')',v:-10});}
-  // 原公式 C2：今日 J 值 > 昨日 J 值
-  if(prevJ!=null&&latestJ>prevJ){b2+=8;b2reasons.push({t:'J值向上（今'+latestJ.toFixed(1)+' > 昨'+prevJ.toFixed(1)+'，原公式）',v:+8});}
-  else if(prevJ!=null){b2-=8;b2reasons.push({t:'J值未向上（今'+latestJ.toFixed(1)+' ≤ 昨'+prevJ.toFixed(1)+'，原公式要求上升）',v:-8});}
-  // 原公式 C6：上影线 < 总波幅 30%
-  const dayRange=highs[n-1]-lows[n-1];
-  const upperRatio=(highs[n-1]-Math.max(lc,dk[n-1].open))/(dayRange+0.01);
-  if(upperRatio<0.3){b2+=13;b2reasons.push({t:'上影线<总波幅30%（原公式）',v:+13});}
-  else if(upperRatio>0.5){b2-=10;b2reasons.push({t:'上影线过长（≥总波幅50%）',v:-10});}
-  if(whiteAboveYellow){b2+=10;b2reasons.push({t:'白线>黄线',v:+10});}
-  else{b2-=10;b2reasons.push({t:'白线<黄线',v:-10});}
-  if(weekPos==='白线之上'){b2+=10;b2reasons.push({t:'周线白线之上',v:+10});}
-  else if(weekPos==='黄线之上'){b2+=5;b2reasons.push({t:'周线黄线之上',v:+5});}
-  if(prevB1Valid){b2+=10;b2reasons.push({t:'前一日为B1买点('+prevB1.score+'分, J='+prevB1.j.toFixed(1)+')',v:+10});}
-  else{
-    const why=prevB1.vetoed?'放量大阴线/连续2日破黄线否决':(prevB1.j>=B12.B1_SOFT_J?'J='+prevB1.j.toFixed(1)+'≥'+B12.B1_SOFT_J:'得分'+prevB1.score);
-    b2-=10;b2reasons.push({t:'前一日非B1买点('+why+')',v:-10});
-  }
-  let b2Final=Math.max(0,Math.min(100,b2));
+  const b2ev=evalB2(n-1, weekPos);
+  const isYang=b2ev.isYang;
+  const b2Core=b2ev.core;
+  const b2reasons=b2ev.reasons;
+  let b2Final=b2ev.raw;
 
   // --- B3 score ---（严格按原公式：昨日必须是放量阳线 B2OK，且今日满足 B3_P1 或 B3_P2，否则不是 B3）
   let b3=0, b3reasons=[], b3Vetoed=false, b3P2=false;
@@ -605,11 +618,30 @@ function scoreStock(dk, wk, meta){
   const p2=lc/prevC>=0.98 && lc/prevC<=1.018 && prevRatio>=0.45 && prevRatio<=0.55 && fAmp<ampLine;
   const b3OK=p1||p2;
   b3P2=!!p2;
+  // B3 硬门槛（v57 用户要求）：昨日必须本身是有效 B2 票（B1次日阳线涨幅≥3.8% 的核心成立，且昨日 B2 基础评分≥60）
+  const yB2=evalB2(n-2, weekPos);
+  let yB2Score=yB2.core?yB2.raw:Math.min(yB2.raw,B12.CAP);
+  if(yB2.core){
+    const ySlice=dk.slice(0,n-1);
+    const yMs=macdSignals(ySlice);
+    if(yMs) yB2Score=Math.max(0,Math.min(100,yB2Score+yMs.adj));
+    const yAux=detectAuxPatterns(ySlice);
+    if(yAux.yz34) yB2Score=Math.max(0,yB2Score-5);
+    if(fvCapVal!=null && fvCapVal<50 && yB2Score>75) yB2Score=75;
+    const yDist=detectDistribution(ySlice);
+    if(yDist.high.length) yB2Score=0;
+    else if(yDist.medium.length) yB2Score=Math.max(0,yB2Score-yDist.medium.length*DIST.MEDIUM_PEN);
+  }
+  const yB2Pass=!!(yB2.core && yB2Score>=60);
   if(underYellow2(n-1)){ b3Vetoed=true; b3reasons.push({t:'连续2日收盘跌破黄线（大哥线，原公式排除）(一票否决)',v:-999}); }
   if(isST){ b3Vetoed=true; b3reasons.push({t:'ST/*ST（原公式排除）(一票否决)',v:-999}); }
   if(!yB2OK){
     b3Vetoed=true;
     b3reasons.push({t:'昨日非放量阳线B2（原公式B2OK要求昨收>昨开、实体>45%波幅、量>前日1.4倍；实际'+(yC>yO?'阳线':'非阳线')+'，实体'+(yBodyRatio*100).toFixed(0)+'%，量'+yVolRatio.toFixed(2)+'x）(B3硬门槛)',v:-999});
+  }
+  if(!yB2Pass){
+    b3Vetoed=true;
+    b3reasons.push({t:'昨日不是有效B2票（需前一日B1有效+昨日阳线涨幅≥3.8%，且昨日B2评分≥60；实际昨日B2='+Math.round(yB2Score)+'分'+(yB2.core?'，核心成立但评分不足':'，核心不成立')+'）(B3硬门槛)',v:-999});
   }
   if(!b3OK){
     b3Vetoed=true;
@@ -620,7 +652,7 @@ function scoreStock(dk, wk, meta){
     if(volRatio<0.8){b3+=20;b3reasons.push({t:'B3缩量('+volRatio.toFixed(1)+'x)',v:+20});}
     else{b3-=10;b3reasons.push({t:'B3未缩量('+volRatio.toFixed(1)+'x)',v:-10});}
     if(whiteAboveYellow){b3+=20;b3reasons.push({t:'白线>黄线',v:+20});}
-    b3+=20;b3reasons.push({t:'昨日B2有效（放量阳线：实体'+Math.round(yBodyRatio*100)+'%>45%、量'+yVolRatio.toFixed(2)+'x>前日1.4x）',v:+20});
+    b3+=20;b3reasons.push({t:'昨日B2有效（放量阳线：实体'+Math.round(yBodyRatio*100)+'%>45%、量'+yVolRatio.toFixed(2)+'x>前日1.4x；昨日B2评分'+Math.round(yB2Score)+'）',v:+20});
     if(latestJ<55&&latestJ>13){b3+=15;b3reasons.push({t:'J值回归('+latestJ.toFixed(1)+')',v:+15});}
     if(weekPos==='白线之上'){b3+=10;b3reasons.push({t:'周线白线之上',v:+10});}
     else if(weekPos==='黄线之上'){b3+=5;}
