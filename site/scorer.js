@@ -454,6 +454,7 @@ function scoreStock(dk, wk, meta){
   if(n<60) return null;
   const zxbx=calcZXBX(closes), zxhx=calcZXHX(closes);
   const {J}=calcKDJ(highs,lows,closes);
+  const macdAll=calcMACD(closes), difArr=macdAll.dif;
   const lc=closes[n-1], lv=vols[n-1];
   const prevC=closes[n-2], prevV=vols[n-2];
   const chgPct=(lc-prevC)/prevC*100;
@@ -536,6 +537,8 @@ function scoreStock(dk, wk, meta){
     }
     if(vetoed){ s=-999; reasons.push({t:'近期出现放量大阴线(实体跌≥3%)(一票否决)',v:-999}); }
     if(!vetoed && underYellow2(idx)){ vetoed=true; s=-999; reasons.push({t:'连续2日收盘跌破黄线（大哥线，原公式排除）(一票否决)',v:-999}); }
+    // B1 硬门槛（v55 用户要求）：MACD DIF 必须在 0 轴上方（DIF>0）；其余 MACD 金叉空/顶背离仍只扣分
+    if(!vetoed && !(difArr[idx] > 0)){ vetoed=true; s=-999; reasons.push({t:'MACD DIF≤0（在0轴下方，'+(difArr[idx]!=null?difArr[idx].toFixed(3):'-')+'；B1要求DIF>0，硬门槛）(一票否决)',v:-999}); }
     return { score:vetoed?0:Math.max(0,Math.min(100,s)), vetoed, reasons, j, volDownCap, volDownExc };
   };
 
