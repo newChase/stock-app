@@ -66,9 +66,10 @@ function calcMACD(closes){
   return {dif,dea,hist};
 }
 const MACD_NEAR_PCT=0.2;   // 假金叉/假死叉"即将交叉"的阈值：|DIF−DEA| 占股价 ≤0.2%
-// B1/B2 经验门槛：高分 B1 必须 J<10；J 10~16 属 B1 观察区（封顶 75 分，进不了高分）；J≥16 封顶 35 分
+// B1/B2 经验门槛：高分 B1 必须 J<10；J 10~20 属 B1 观察区（封顶 75 分，进不了高分）；J≥20 封顶 35 分
+// （原公式 B1 J<20 / B2 昨J<20，v51 将观察区上限由 16 放宽到 20 吸收）
 // B2 = B1 买点次日、当天阳线涨幅 ≥3.8%；不满足封顶 CAP 分
-const B12 = { B1_MAX_J: 10, B1_SOFT_J: 16, J_CAP: 75, B2_MIN_GAIN: 3.8, PREV_B1_MIN: 50, CAP: 35 };
+const B12 = { B1_MAX_J: 10, B1_SOFT_J: 20, J_CAP: 75, B2_MIN_GAIN: 3.8, PREV_B1_MIN: 50, CAP: 35 };
 const B1_VOL_DOWN_CAP = 75;   // B1 当日相比昨天放量下跌（非黄白线之间靠近黄线）→ 封顶 75 分，进不了高分（≥80）
 const B1_VETO_BODY = -3;   // 放量大阴线：阴线实体跌幅 ≥3%（close/open−1 ≤ −3%）且量 > 20日均量×1.5
 // 按「MACD三种用法.md → 评分应用」表逐项判定，返回 {adj, sig:[{code,label,v}], dif, dea, hist}
@@ -461,6 +462,11 @@ function scoreStock(dk, wk, meta){
   const whiteAboveYellow=(zxbx[n-1]!=null&&zxhx[n-1]!=null&&zxbx[n-1]>zxhx[n-1]);
   const avg20Vol=vols.slice(n-21,n-1).reduce((a,b)=>a+b,0)/20;
   const volRatio=avg20Vol>0?lv/avg20Vol:1;
+  const fvCapVal=meta&&meta.fv!=null&&isFinite(meta.fv)?+meta.fv:null;
+  const codeStr=(meta&&meta.code)||'';
+  const isST=!!(meta&&meta.st);
+  // 原公式「连续2天跌破大哥线不要了」：最近两日收盘都在黄线（知行多空线）下方
+  const underYellow2=(idx)=>idx>=1&&zxhx[idx]!=null&&zxhx[idx-1]!=null&&closes[idx]<zxhx[idx]&&closes[idx-1]<zxhx[idx-1];
 
   // Weekly position
   let weekPos='数据不足';
@@ -511,7 +517,8 @@ function scoreStock(dk, wk, meta){
     const amp=(highs[idx]-lows[idx])/lows[idx]*100;
     if(amp<=7){s+=12;reasons.push({t:'振幅≤7%('+amp.toFixed(1)+'%)',v:+12});}
     else{s-=10;reasons.push({t:'振幅>7%('+amp.toFixed(1)+'%)',v:-10});}
-    if(cp>=-2&&cp<=1.8){s+=12;reasons.push({t:'涨幅在区间内('+cp.toFixed(1)+'%)',v:+12});}
+    if(cp>=-1.2&&cp<=1.8){s+=12;reasons.push({t:'涨幅在区间内('+cp.toFixed(1)+'%)',v:+12});}
+    else if(cp>=-2&&cp<-1.2){s+=4;reasons.push({t:'涨幅-2~-1.2%偏弱('+cp.toFixed(1)+'%，原公式要求>-1.2%)',v:+4});}
     else{s-=10;reasons.push({t:'涨幅超出区间('+cp.toFixed(1)+'%)',v:-10});}
     const way=zxbx[idx]!=null&&zxhx[idx]!=null&&zxbx[idx]>zxhx[idx];
     if(way){s+=8;reasons.push({t:'白线>黄线',v:+8});}
@@ -528,6 +535,7 @@ function scoreStock(dk, wk, meta){
       if(bodyPct<=B1_VETO_BODY&&vols[k]>av20*1.5){ vetoed=true; break; }
     }
     if(vetoed){ s=-999; reasons.push({t:'近期出现放量大阴线(实体跌≥3%)(一票否决)',v:-999}); }
+    if(!vetoed && underYellow2(idx)){ vetoed=true; s=-999; reasons.push({t:'连续2日收盘跌破黄线（大哥线，原公式排除）(一票否决)',v:-999}); }
     return { score:vetoed?0:Math.max(0,Math.min(100,s)), vetoed, reasons, j, volDownCap, volDownExc };
   };
 
@@ -540,6 +548,7 @@ function scoreStock(dk, wk, meta){
   // --- B2 score ---
   let b2=0; const b2reasons=[];
   const isYang=lc>=dk[n-1].open;
+  const prevJ=n>=2?J[n-2]:null;
   // 经验规则：B2 = B1 买点的次日，当天阳线涨幅 ≥3.8%
   const prevB1=evalB1(n-2, weekPos);
   const prevB1Valid=!prevB1.vetoed && prevB1.j < B12.B1_SOFT_J && prevB1.score >= B12.PREV_B1_MIN;
@@ -552,38 +561,70 @@ function scoreStock(dk, wk, meta){
   else if(volRatio>=1.5){b2+=12;b2reasons.push({t:'放量('+volRatio.toFixed(1)+'x)',v:+12});}
   else if(volRatio>1){b2reasons.push({t:'量能略放量/持平('+volRatio.toFixed(1)+'x，不加不减)',v:0});}
   else{b2-=15;b2reasons.push({t:'未放量('+volRatio.toFixed(1)+'x)',v:-15});}
+  // 原公式 C1：今日成交量 ≥ 昨日 × 1.1
+  if(prevV>0&&lv>=prevV*1.1){b2+=6;b2reasons.push({t:'今日量≥昨日1.1倍（原公式）('+(lv/prevV).toFixed(2)+'x)',v:+6});}
+  else{b2-=6;b2reasons.push({t:'今日量不足昨日1.1倍（原公式要求）('+(prevV>0?(lv/prevV).toFixed(2):'-')+'x)',v:-6});}
   if(latestJ<55){b2+=12;b2reasons.push({t:'J值<55('+latestJ.toFixed(1)+')',v:+12});}
   else{b2-=10;b2reasons.push({t:'J值≥55('+latestJ.toFixed(1)+')',v:-10});}
-  // No upper shadow
-  const upperShadow=highs[n-1]-lc; const body=Math.abs(lc-dk[n-1].open);
-  if(body>0&&upperShadow/body<0.3){b2+=13;b2reasons.push({t:'无长上影线',v:+13});}
-  else if(upperShadow/body>1){b2-=10;b2reasons.push({t:'长上影线',v:-10});}
+  // 原公式 C2：今日 J 值 > 昨日 J 值
+  if(prevJ!=null&&latestJ>prevJ){b2+=8;b2reasons.push({t:'J值向上（今'+latestJ.toFixed(1)+' > 昨'+prevJ.toFixed(1)+'，原公式）',v:+8});}
+  else if(prevJ!=null){b2-=8;b2reasons.push({t:'J值未向上（今'+latestJ.toFixed(1)+' ≤ 昨'+prevJ.toFixed(1)+'，原公式要求上升）',v:-8});}
+  // 原公式 C6：上影线 < 总波幅 30%
+  const dayRange=highs[n-1]-lows[n-1];
+  const upperRatio=(highs[n-1]-Math.max(lc,dk[n-1].open))/(dayRange+0.01);
+  if(upperRatio<0.3){b2+=13;b2reasons.push({t:'上影线<总波幅30%（原公式）',v:+13});}
+  else if(upperRatio>0.5){b2-=10;b2reasons.push({t:'上影线过长（≥总波幅50%）',v:-10});}
   if(whiteAboveYellow){b2+=10;b2reasons.push({t:'白线>黄线',v:+10});}
   else{b2-=10;b2reasons.push({t:'白线<黄线',v:-10});}
   if(weekPos==='白线之上'){b2+=10;b2reasons.push({t:'周线白线之上',v:+10});}
   else if(weekPos==='黄线之上'){b2+=5;b2reasons.push({t:'周线黄线之上',v:+5});}
   if(prevB1Valid){b2+=10;b2reasons.push({t:'前一日为B1买点('+prevB1.score+'分, J='+prevB1.j.toFixed(1)+')',v:+10});}
   else{
-    const why=prevB1.vetoed?'放量大阴线否决':(prevB1.j>=B12.B1_SOFT_J?'J='+prevB1.j.toFixed(1)+'≥16':'得分'+prevB1.score);
+    const why=prevB1.vetoed?'放量大阴线/连续2日破黄线否决':(prevB1.j>=B12.B1_SOFT_J?'J='+prevB1.j.toFixed(1)+'≥'+B12.B1_SOFT_J:'得分'+prevB1.score);
     b2-=10;b2reasons.push({t:'前一日非B1买点('+why+')',v:-10});
   }
   let b2Final=Math.max(0,Math.min(100,b2));
 
-  // --- B3 score ---
-  let b3=0, b3reasons=[];
-  if(isYang&&chgPct>=0&&chgPct<3){b3+=25;b3reasons.push({t:'B3小阳线('+chgPct.toFixed(1)+'%)',v:+25});}
-  if(volRatio<0.8){b3+=20;b3reasons.push({t:'B3缩量('+volRatio.toFixed(1)+'x)',v:+20});}
-  else{b3-=10;b3reasons.push({t:'B3未缩量('+volRatio.toFixed(1)+'x)',v:-10});}
-  if(whiteAboveYellow){b3+=20;b3reasons.push({t:'白线>黄线',v:+20});}
-  if(b2Final>=50){b3+=20;b3reasons.push({t:'B2先行有效',v:+20});}
-  if(latestJ<55&&latestJ>13){b3+=15;b3reasons.push({t:'J值回归('+latestJ.toFixed(1)+')',v:+15});}
-  if(weekPos==='白线之上'){b3+=10;b3reasons.push({t:'周线白线之上',v:+10});}
-  else if(weekPos==='黄线之上'){b3+=5;}
-  let b3Final=Math.max(0,Math.min(100,b3));
+  // --- B3 score ---（v51 吸收原公式：连续2日破黄线/ST 剔除；昨日强B2、前日10日低点+J拐头、两套B3形态）
+  let b3=0, b3reasons=[], b3Vetoed=false, b3P2=false;
+  if(underYellow2(n-1)){ b3Vetoed=true; b3reasons.push({t:'连续2日收盘跌破黄线（大哥线，原公式排除）(一票否决)',v:-999}); }
+  if(isST){ b3Vetoed=true; b3reasons.push({t:'ST/*ST（原公式排除）(一票否决)',v:-999}); }
+  if(!b3Vetoed){
+    if(isYang&&chgPct>=0&&chgPct<3){b3+=25;b3reasons.push({t:'B3小阳线('+chgPct.toFixed(1)+'%)',v:+25});}
+    if(volRatio<0.8){b3+=20;b3reasons.push({t:'B3缩量('+volRatio.toFixed(1)+'x)',v:+20});}
+    else{b3-=10;b3reasons.push({t:'B3未缩量('+volRatio.toFixed(1)+'x)',v:-10});}
+    if(whiteAboveYellow){b3+=20;b3reasons.push({t:'白线>黄线',v:+20});}
+    if(b2Final>=50){b3+=20;b3reasons.push({t:'B2先行有效',v:+20});}
+    if(latestJ<55&&latestJ>13){b3+=15;b3reasons.push({t:'J值回归('+latestJ.toFixed(1)+')',v:+15});}
+    if(weekPos==='白线之上'){b3+=10;b3reasons.push({t:'周线白线之上',v:+10});}
+    else if(weekPos==='黄线之上'){b3+=5;}
+    // 原公式 B1OK：2日前收盘为近10日最低，且昨日J拐头向上
+    if(n>=12){
+      const refIdx=n-3; let min10=Infinity;
+      for(let k=refIdx-9;k<=refIdx;k++) min10=Math.min(min10,closes[k]);
+      if(closes[refIdx]<=min10+1e-9 && J[n-2]>J[n-3]){b3+=5;b3reasons.push({t:'前日回踩10日低点且昨日J拐头向上（原公式B1OK）',v:+5});}
+    }
+    // 原公式 B2OK：昨日阳线实体>45%波幅且量>前日1.4倍
+    if(n>=3){
+      const p2O=opens[n-2],p2C=closes[n-2],p2H=highs[n-2],p2L=lows[n-2];
+      if(p2C>p2O && (p2C-p2O)/(p2H-p2L+0.01)>0.45 && vols[n-2]>vols[n-3]*1.4){b3+=8;b3reasons.push({t:'昨日强B2（阳线实体>45%且量>前日1.4倍，原公式B2OK）',v:+8});}
+    }
+    // 原公式 B3OK：P1 小阳/小十字+量0.25~1.2×昨日+低点不破昨阳20%位置+振幅<7%；
+    // P2 涨幅-2%~+1.8%+量缩至昨日0.45~0.55倍+振幅（主板<4%/20cm<6%）
+    const b2O=opens[n-2],b2C=closes[n-2],b2Range=highs[n-1]-lows[n-1];
+    const fAmp=(highs[n-1]-lows[n-1])/prevC*100;
+    const prevRatio=prevV>0?lv/prevV:0;
+    const ampLine=(/^(30|68|8|4)/.test(codeStr))?6:4;
+    const p1=lc>dk[n-1].open && lc>prevC*1.001 && (lc-dk[n-1].open)/(b2Range+0.01)<0.35 && prevRatio>0.25 && prevRatio<1.2 && Math.abs(chgPct)<5 && lows[n-1]>b2O+(b2C-b2O)*0.2 && fAmp<7;
+    const p2=lc/prevC>=0.98 && lc/prevC<=1.018 && prevRatio>=0.45 && prevRatio<=0.55 && fAmp<ampLine;
+    b3P2=!!p2;
+    if(p1||p2){b3+=8;b3reasons.push({t:'B3原公式形态'+(p1?'P1':'P2')+'（'+(p1?'小阳/小十字+量0.25~1.2×昨日+低点不破昨阳20%+振幅<7%':'涨幅-2~+1.8%+量0.45~0.55×昨日+振幅<'+ampLine+'%')+'）',v:+8});}
+  }
+  let b3Final=b3Vetoed?0:Math.max(0,Math.min(100,b3));
 
   // --- Brick chart score ---
   const brick=calcBrick(closes,highs,lows);
-  let brickS=0, brickR=[];
+  let brickS=0, brickR=[], brickXG=false;
   const bn=brick.length;
   if(bn>=3){
     const bNow=brick[bn-1], bPrev=brick[bn-2], bPrev2=brick[bn-3];
@@ -591,7 +632,7 @@ function scoreStock(dk, wk, meta){
     const greenToRed=isRedNow&&!wasPrevRed;
     const rise=Math.abs(bNow-bPrev), prevFall=Math.abs(bPrev-bPrev2);
     const strongRed=prevFall>0&&rise>=(2/3)*prevFall;
-    if(greenToRed&&strongRed){brickS+=30;brickR.push({t:'绿转强红XG信号触发',v:+30});}
+    if(greenToRed&&strongRed){brickS+=30;brickR.push({t:'绿转强红XG信号触发',v:+30});brickXG=true;}
     else if(greenToRed){brickS+=15;brickR.push({t:'绿转红(强度不足)',v:+15});}
     else if(isRedNow){brickS+=10;brickR.push({t:'红砖延续',v:+10});}
     else{brickS-=20;brickR.push({t:'绿砖中/未转红',v:-20});}
@@ -605,14 +646,19 @@ function scoreStock(dk, wk, meta){
   else if(ma5&&ma10&&ma5<ma10){brickS-=10;brickR.push({t:'均线非多头排列',v:-10});}
   if(weekPos==='白线之上'){brickS+=15;brickR.push({t:'周线白线之上',v:+15});}
   let brickFinal=Math.max(0,Math.min(100,brickS));
+  if(!brickXG && brickFinal>70){brickR.push({t:'未出现绿转强红XG（原公式要求）封顶70分',v:70-brickFinal});brickFinal=70;}
+  if(latestJ>=55 && brickFinal>60){brickR.push({t:'J值≥55（原公式要求J<55，J='+latestJ.toFixed(1)+'）封顶60分',v:60-brickFinal});brickFinal=60;}
+  if(fvCapVal!=null && fvCapVal<80 && brickFinal>75){brickR.push({t:'流通市值<80亿（原公式总市值≥80亿，按流通市值近似）封顶75分',v:75-brickFinal});brickFinal=75;}
 
   // --- Single Needle (单针下20/30) ---
   const wash=calcWashout(closes,lows);
   const shortV=wash.short[n-1], longV=wash.long_[n-1];
-  let needleS=0, needleR=[];
+  let needleS=0, needleR=[], needleVetoed=false;
+  // 原公式：连续2天跌破大哥线（黄线）不要了
+  if(underYellow2(n-1)){needleVetoed=true; needleS=-100; needleR.push({t:'连续2日收盘跌破黄线（大哥线，原公式排除）(一票否决)',v:-100});}
   // Trend (25pt)
   if(ma5&&ma10&&ma20&&ma5>ma10&&ma10>ma20){needleS+=25;needleR.push({t:'上升趋势(均线多头)',v:+25});}
-  else if(ma5&&ma10&&ma5<ma10){needleS=-100;needleR.push({t:'下跌趋势(一票否决)',v:-100});}
+  else if(ma5&&ma10&&ma5<ma10){needleVetoed=true; needleS=-100; needleR.push({t:'下跌趋势(一票否决)',v:-100});}
   // 散户线 (25pt)
   if(shortV<=20){needleS+=25;needleR.push({t:'散户线≤20('+shortV.toFixed(1)+')',v:+25});}
   else if(shortV<=30){needleS+=15;needleR.push({t:'散户线20-30('+shortV.toFixed(1)+')',v:+15});}
@@ -620,8 +666,10 @@ function scoreStock(dk, wk, meta){
   // 机构线 (25pt)
   if(longV>=80){needleS+=25;needleR.push({t:'机构线≥80('+longV.toFixed(1)+')',v:+25});}
   else if(longV>=70){needleS+=10;needleR.push({t:'机构线70-80('+longV.toFixed(1)+')',v:+10});}
-  else if(longV<60){needleS=-100;needleR.push({t:'机构线<60(一票否决)',v:-100});}
+  else if(longV<60){needleVetoed=true; needleS=-100; needleR.push({t:'机构线<60(一票否决)',v:-100});}
   else{needleS-=15;needleR.push({t:'机构线60-70('+longV.toFixed(1)+')',v:-15});}
+  // 原公式「严格单V」：长期≥70 且 短期≤30（本应用阈值 3/21 日）
+  if(longV>=70&&shortV<=30){needleS+=5;needleR.push({t:'严格单V成立（长期≥70且短期≤30，原公式）',v:+5});}
   // Vol shrink (15pt)
   if(volRatio<0.5){needleS+=15;needleR.push({t:'明显缩量下跌',v:+15});}
   else if(volRatio<0.8){needleS+=8;needleR.push({t:'温和缩量',v:+8});}
@@ -630,7 +678,7 @@ function scoreStock(dk, wk, meta){
   const lowerShadow=lows[n-1]-Math.min(lc,dk[n-1].open);
   if(lowerShadow>Math.abs(lc-dk[n-1].open)){needleS+=10;needleR.push({t:'深V下影线',v:+10});}
   if(weekPos==='白线之上'){needleS+=10;needleR.push({t:'周线白线之上',v:+10});}
-  let needleFinal=Math.max(0,Math.min(100,needleS));
+  let needleFinal=needleVetoed?0:Math.max(0,Math.min(100,needleS));
 
   // --- 主线突破（高盈亏比）：纯量价评分，不叠加 MACD / 资金筹码 / AMV 加减分；AMV5日门控由 amv.mjs 执行 ---
   const bo=evalBreakout(dk);
@@ -644,7 +692,7 @@ function scoreStock(dk, wk, meta){
   const macdReasons=ms?ms.sig.map(x=>({t:x.label,v:x.v})):[];
   if(ms&&ms.sig.length){
     const ap=(fin,vetoed)=>vetoed?0:Math.max(0,Math.min(100,fin+macdAdj));
-    b1Final=ap(b1Final,b1Vetoed); b2Final=ap(b2Final,false); b3Final=ap(b3Final,false);
+    b1Final=ap(b1Final,b1Vetoed); b2Final=ap(b2Final,false); b3Final=ap(b3Final,b3Vetoed);
   }
 
   // --- 回测复核（两段行情 IS 2026-06-18~12-18 + OOS 2025-12-01~2026-06-17）：只保留 B3 流通市值<100亿 −5；
@@ -657,8 +705,8 @@ function scoreStock(dk, wk, meta){
     return Math.max(0,Math.min(100,fin+dlt));
   };
   b1Final=adjBk(b1reasons,b1Final,b1Vetoed,'B1');
-  b3Final=adjBk(b3reasons,b3Final,false,'B3');
-  if(!(isYang&&chgPct>=0&&chgPct<3)&&b3Final>70){
+  b3Final=adjBk(b3reasons,b3Final,b3Vetoed,'B3');
+  if(!b3Vetoed && !b3P2 && !(isYang&&chgPct>=0&&chgPct<3)&&b3Final>70){
     b3reasons.push({t:'非小阳线（B3要求0~3%小阳线，回测大涨/阴线偏弱，封顶70分）',v:70-b3Final});
     b3Final=70;
   }
@@ -676,20 +724,24 @@ function scoreStock(dk, wk, meta){
   }
   if(aux.yz34){
     b2Final=addAux(b2reasons,b2Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
-    b3Final=addAux(b3reasons,b3Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
+    if(!b3Vetoed) b3Final=addAux(b3reasons,b3Final,-5,'四分之三阴量线（前日放量突破平台，今日阴线+50%~100%量）风险');
   }
-  if(aux.hammer) b3Final=addAux(b3reasons,b3Final,-5,'锤子线（下降趋势长下影·回测次日偏弱）');
+  if(!b3Vetoed && aux.hammer) b3Final=addAux(b3reasons,b3Final,-5,'锤子线（下降趋势长下影·回测次日偏弱）');
   // B3 小阳缩半量（今日量≤昨日50%）：两段行情次日/5日超额均优于普通小阳，+5
-  if(aux.b3Half) b3Final=addAux(b3reasons,b3Final,5,'B3小阳缩半量（今日量≤昨日50%·两段回测偏强）');
+  if(!b3Vetoed && aux.b3Half) b3Final=addAux(b3reasons,b3Final,5,'B3小阳缩半量（今日量≤昨日50%·两段回测偏强）');
 
-  // --- 经验门槛：高分 B1 必须 J<10；J 10~16 观察区封顶 75；J≥16 封顶 35；非 B1 次日+≥3.8% 的 B2 封顶 35 ---
+  // --- 原公式市值门槛（FINANCE(41) 总市值；本应用仅有流通市值 fv，按不足阈值封顶 75 分近似） ---
+  if(!b1Vetoed && fvCapVal!=null && fvCapVal<50 && b1Final>75){ b1reasons.push({t:'流通市值<50亿（原公式总市值≥50亿，按流通市值近似）封顶75分',v:75-b1Final}); b1Final=75; }
+  if(fvCapVal!=null && fvCapVal<50 && b2Final>75){ b2reasons.push({t:'流通市值<50亿（原公式总市值≥50亿，按流通市值近似）封顶75分',v:75-b2Final}); b2Final=75; }
+
+  // --- 经验门槛：高分 B1 必须 J<10；J 10~20 观察区封顶 75；J≥20 封顶 35；非 B1 次日+≥3.8% 的 B2 封顶 35 ---
   // CAP=35 低于默认筛选线 60（后续资金筹码最多 +23 也到不了 60）；J_CAP=75 低于高分线 80
   if(!b1Vetoed && latestJ>=B12.B1_MAX_J){
     const cap = latestJ < B12.B1_SOFT_J ? B12.J_CAP : B12.CAP;
     if(b1Final>cap){
       const lbl = latestJ < B12.B1_SOFT_J
-        ? 'J值10~16（高分B1要求J<10，封顶'+B12.J_CAP+'分）'
-        : 'J值≥16（超出B1范围，封顶'+B12.CAP+'分）';
+        ? 'J值10~20（高分B1要求J<10，封顶'+B12.J_CAP+'分）'
+        : 'J值≥20（超出B1范围，封顶'+B12.CAP+'分）';
       b1reasons.push({t:lbl,v:cap-b1Final});
       b1Final=cap;
     }

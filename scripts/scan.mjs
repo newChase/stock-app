@@ -141,7 +141,7 @@ async function worker() {
     if (!dk || dk.length < 60) { failed++; continue; }
     const last = dk[dk.length - 1].date;
     dateCount[last] = (dateCount[last] || 0) + 1;
-    const s = scoreStock(dk, toWeekly(dk), { fv: info.fmv });
+    const s = scoreStock(dk, toWeekly(dk), { fv: info.fmv, code: info.code, st: /ST/i.test(info.name || '') });
     if (s) { const totalBars = dk.length; const recent = dk.slice(-KEEP_BARS); for (const d of recent) allDates.add(d.date); results.push({ ...info, last, dk: recent, totalBars, s }); }
     if (Date.now() - lastLog > 3000) { lastLog = Date.now(); console.log(`  ${done}/${universe.length}  ${((Date.now() - t0) / 1000).toFixed(0)}s  host=${hostIdx % HOSTS.length} blocked=${blockedUntil > Date.now()}`); }
     await sleep(SLEEP_MS);
