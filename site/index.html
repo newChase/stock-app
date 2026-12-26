@@ -146,7 +146,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .strat-section h2{font-size:15px;font-weight:700;margin-bottom:8px;padding-top:4px}
 .strat-section p{font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:8px}
 /* 策略页底部经验教训回顾 */
-.strat-lessons{margin:14px 12px 24px}
+.strat-lessons{margin:0 0 24px}
 .sl-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .sl-head h2{font-size:15px;font-weight:700;margin:0}
 .sl-count{font-size:11px;color:var(--muted)}
@@ -171,6 +171,13 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .formula-body{padding:0 12px 12px}
 .formula-explain{font-size:12px;color:var(--muted);line-height:1.75;margin-bottom:8px}
 .formula-explain b{color:var(--text)}
+.formula-explain .fx-h{color:var(--text);font-weight:700;font-size:12px;margin:10px 0 4px}
+.formula-explain .fx-h:first-child{margin-top:0}
+.formula-explain .fx-li{position:relative;padding-left:11px;margin:0 0 3px}
+.formula-explain .fx-li:before{content:'·';position:absolute;left:2px;color:var(--muted);font-weight:700}
+.formula-explain .fx-ex{margin:6px 0 2px;padding:6px 8px;border-left:3px solid var(--blue);background:var(--bg3);border-radius:6px;color:var(--muted)}
+.formula-explain .fx-note{margin:6px 0 2px;padding:6px 8px;border-left:3px solid var(--yellow);background:var(--bg3);border-radius:6px;color:var(--muted)}
+.formula-explain code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:#c9d1d9;background:#0d1117;padding:1px 3px;border-radius:3px}
 .formula-code-wrap{border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#0d1117}
 .formula-code-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px 5px 10px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--border)}
 .formula-code{margin:0;padding:10px;font-size:11px;line-height:1.55;color:#c9d1d9;white-space:pre;overflow:auto;max-height:340px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -393,7 +400,6 @@ tr:last-child td{border:none}
     <button class="btn btn-ghost btn-sm" onclick="exportStratImage()">🖼 导出图片</button>
   </div>
   <div id="strat-content"></div>
-  <div id="strat-lessons" class="strat-lessons"></div>
 </div>
 
 <!-- ===== 复盘验证 ===== -->
@@ -554,9 +560,24 @@ ZF_COND := ZF < 7;
 ZF_RATE := (C - REF(C, 1)) / REF(C, 1) * 100;
 ZF_RATE_COND := ZF_RATE > -1.2 AND ZF_RATE < 1.8;
 XUANGU: J<20 AND NOT(UNDER_LINES) {AND ZF_COND} AND ZF_RATE_COND AND LTVALUE`,
-    explain:`<b>多空线：</b>白线 ZXBX=EMA(EMA(C,10),10)；黄线（大哥线）ZXHX=(MA(C,14)+MA(C,28)+MA(C,57)+MA(C,114))/4；KDJ(9,3,3)。<br>
-<b>原公式条件：</b>J&lt;20；连续2天收盘价跌破黄线（大哥线）不要；当日涨幅 −1.2%~+1.8%；总市值≥50亿（FINANCE(41)）；振幅&lt;7%（文档中 ZF_COND 已从最终选股里注释，实际振幅由评分约束）。<br>
-<b>已吸收/对照（v51）：</b>① 连续2日收盘跌破黄线 → B1 一票否决；② J 观察区上限由 16 放宽到 20（J&lt;10 才进高分，10~20 封顶 75 分，≥20 封顶 35 分）；③ 涨幅区间收紧为 −1.2%~+1.8%，−2%~−1.2% 只给 +4 分；④ 总市值≥50亿：应用没有总市值字段，用流通市值&lt;50亿封顶 75 分近似；⑤ 保留回测规则：振幅≤7%、放量大阴线否决、周线位置、放量下跌封顶 75 等。`},
+    explain:`<div class="fx-h">一句话理解</div>
+<div class="fx-li">B1 是“跌到低位后刚刚刹车”的第一买点：<b>超跌（J 低）+ 不破黄线 + 当天涨跌都很小 + 市值够大</b>。确定性最低，所以应用里还会等 B2 来确认。</div>
+<div class="fx-h">指标怎么算</div>
+<div class="fx-li"><b>白线 ZXBX</b> = EMA(EMA(C,10),10)：收盘价做两次 10 日指数平滑，代表短期趋势，反应快。</div>
+<div class="fx-li"><b>黄线/大哥线 ZXHX</b> = (MA14+MA28+MA57+MA114)/4：14/28/57/114 日均线的平均值，代表中长线资金成本，是趋势生命线。</div>
+<div class="fx-li"><b>KDJ(9,3,3)</b>：RSV=(C−9日最低)/(9日最高−9日最低)×100；K=SMA(RSV,3,1)，D=SMA(K,3,1)，J=3K−2D。J 值越低越超跌，可以小于 0。</div>
+<div class="fx-li"><b>UNDER_LINES</b>：<code>COUNT(C &lt; ZXHX, 2) &gt;= 2</code>，意思是“今天和昨天收盘都在黄线下方”，说明趋势已经走坏，再超跌也不接。</div>
+<div class="fx-h">原公式逐条翻译</div>
+<div class="fx-li"><code>J&lt;20</code>：短线超跌，进入反弹观察区。</div>
+<div class="fx-li"><code>NOT(UNDER_LINES)</code>：最近两天没有连续收在黄线下面。</div>
+<div class="fx-li"><code>ZF_RATE &gt; −1.2 AND ZF_RATE &lt; 1.8</code>：当日涨幅在 −1.2% ~ +1.8% 之间（小阴、小阳或十字星），不追涨也不接大阴线。</div>
+<div class="fx-li"><code>LTVALUE := FINANCE(41) &gt;= 5000000000</code>：总市值 ≥ 50 亿（单位是元），过滤太小、容易被资金操纵的票。</div>
+<div class="fx-li"><code>ZF := (H−L)/REF(C,1)*100</code> 是振幅，<code>ZF &lt; 7</code> 表示当天振幅 &lt;7%。注意最终选股写成 <code>{AND ZF_COND}</code>，大括号代表注释，所以原公式实际没有强制振幅条件；应用把它保留为评分项（≤7% 满分，偏高扣分）。</div>
+<div class="fx-ex"><b>举例：</b>某股 J=8，今天涨 +0.6%，收盘在白线和黄线上方，总市值 120 亿，振幅 4% → 原公式条件全部满足；如果今天和昨天收盘都在黄线下方，即使 J=5 也会被 UNDER_LINES 排除。</div>
+<div class="fx-h">应用里怎么吸收（v51）</div>
+<div class="fx-li">J 观察区从 16 放宽到 20：J&lt;10 才容易进高分，10~20 封顶 75 分，≥20 封顶 35 分；连续 2 日破黄线 → 一票否决；涨幅区间改为 −1.2%~+1.8%（−2%~−1.2% 只给 +4）。</div>
+<div class="fx-li"><b>市值口径差异：</b>应用的行情源没有“总市值”，所以用流通市值&lt;50 亿封顶 75 分做近似，不是硬性排除。</div>
+<div class="fx-li">应用还保留回测加分：缩量、白线&gt;黄线、周线位置、放量下跌封顶 75、锤子线/四分之三阴量线等。</div>`},
   b2:{title:'B2 原始选股公式',raw:`{-- 计算KDJ指标 --}
 RSV := (CLOSE - LLV(LOW,9)) / (HHV(HIGH,9) - LLV(LOW,9)) * 100;
 K := SMA(RSV,3,1);
@@ -581,9 +602,25 @@ C6 := (HIGH - MAX(OPEN, CLOSE)) / (HIGH - LOW + 0.01) < 0.3;
 LTVALUE := FINANCE(41) >= 5000000000;
 {-- 最终选股条件 --}
 C1 AND C2 AND C3 AND C4 AND C5 AND C6 AND ZXBX>ZXHX AND LTVALUE;`,
-    explain:`<b>指标：</b>KDJ(9,3,3)，白线&gt;黄线（大哥线）。<br>
-<b>原公式条件：</b>今日量≥昨日×1.1；今J&gt;昨J；昨J&lt;20；今J&lt;55；今日涨幅≥4%；上影线&lt;总波幅的30%；白线&gt;黄线；总市值≥50亿。<br>
-<b>已吸收/对照（v51）：</b>① 新增“今日量≥昨日1.1倍” +6 / 不足 −6；② 新增“今J&gt;昨J” +8 / 未向上 −8；③ 昨J&lt;20 与 B1 观察区上限 20 对齐；④ 上影线改为按总波幅 30% 判断；⑤ 市值≥50亿用流通市值&lt;50亿封顶 75 分近似；⑥ 涨幅沿用回测门槛≥3.8%（原公式4%），并保留“前一日 B1 有效”确认（比原公式更严）。`},
+    explain:`<div class="fx-h">一句话理解</div>
+<div class="fx-li">B2 是“B1 之后第二天放量中阳线”的确认买点：<b>量比昨天放大 + J 值从低位向上 + 涨幅够大 + 上影线短 + 白线在黄线上方</b>，用来证明 B1 的低点有效。</div>
+<div class="fx-h">指标怎么算</div>
+<div class="fx-li"><b>KDJ(9,3,3)</b> 同 B1：RSV=(C−9日最低)/(9日最高−9日最低)×100，K=SMA(RSV,3,1)，D=SMA(K,3,1)，J=3K−2D。</div>
+<div class="fx-li"><b>白线/黄线</b>同 B1：白线=EMA(EMA(C,10),10)，黄线=14/28/57/114 日均线均值。</div>
+<div class="fx-li"><code>REF(X,1)</code> 表示昨天；<code>V</code> 是成交量，<code>H/L/O/C</code> 分别是最高/最低/开盘/收盘。</div>
+<div class="fx-h">原公式 6 个条件逐条翻译</div>
+<div class="fx-li"><b>C1 量能：</b><code>V &gt;= REF(V,1)*1.1</code>，今天成交量至少是昨天的 1.1 倍，温和放量。</div>
+<div class="fx-li"><b>C2 J 向上：</b><code>J &gt; REF(J,1)</code>，今天 J 值比昨天高，短线动能转强。</div>
+<div class="fx-li"><b>C3 昨 J 低位：</b><code>REF(J,1) &lt; 20</code>，昨天还在超跌区，今天是从低位起来的，不是高位追涨。</div>
+<div class="fx-li"><b>C4 今 J 不过热：</b><code>J &lt; 55</code>，拉升第一天 J 值别已经太高。</div>
+<div class="fx-li"><b>C5 涨幅：</b>今天收盘相对昨天收盘涨 ≥4%（公式用收盘价算，不看盘中最高）。</div>
+<div class="fx-li"><b>C6 上影线短：</b><code>(H−MAX(O,C))/(H−L+0.01) &lt; 0.3</code>，上影线长度占“全天最高−最低”的比例小于 30%，说明收盘离最高价近、上方抛压小。</div>
+<div class="fx-li">最后还要同时满足 <code>ZXBX &gt; ZXHX</code>（白线在黄线上方）和总市值 ≥50 亿。</div>
+<div class="fx-ex"><b>举例：</b>昨天 J=12、收盘 10.00；今天 J=28、收盘 10.45（+4.5%）、量是昨天的 1.2 倍、全天高 10.50 低 10.00（上影只有 0.05，占波幅 10%）、白线在黄线上方、市值 80 亿 → 六条全满足。若今天涨 5% 但 J=20 比昨天 25 低，C2 不满足，原公式不会选。</div>
+<div class="fx-h">应用里怎么吸收（v51）</div>
+<div class="fx-li">新增量能“今日量≥昨日×1.1” +6/不足 −6；新增“今J&gt;昨J” +8/未向上 −8；昨 J 上限对齐 20；上影线改为按总波幅 30% 判断；市值用流通市值&lt;50 亿封顶 75 近似。</div>
+<div class="fx-li">应用把“前一日 B1 得分≥50 且 J&lt;20”作为 B2 确认门槛，不满足时封顶 35 分（比原公式多了 B1 确认）；涨幅门槛沿用回测的 ≥3.8%（原公式 4%），其余加分保留。</div>
+<div class="fx-note"><b>注意：</b>原公式 C5 涨幅≥4% 已保证收涨；应用另外要求当天收盘&gt;开盘（阳线），防止高开低走。</div>`},
   b3:{title:'B3 原始选股公式',raw:`{执行多空线}
 ZXBX := EMA(EMA(C,10),10);
 ZXHX := (MA(C,14)+MA(C,28)+MA(C,57)+MA(C,114))/4;
@@ -638,10 +675,23 @@ F1:=NOT(NAMELIKE('ST') OR NAMELIKE('*ST'));
 {F2:=C>2 AND C<150;}
 {SIGB AND F1 AND F2;}
 SIGB AND F1 AND NOT(UNDER_LINES);`,
-    explain:`<b>原公式条件：</b>B1OK（前2日收盘为10日最低 + 昨日J拐头向上）+ B2OK（昨日阳线实体&gt;45%波幅 + 量&gt;前日1.4倍）+ B3OK（P1 或 P2）；并排除连续2日收盘跌破黄线（大哥线）和 ST/*ST。<br>
-P1：今日小阳/小十字（C&gt;O 且 C&gt;昨收×1.001）、实体&lt;35%波幅、量在昨日 0.25~1.2 倍、涨幅&lt;5%、低点不破昨阳线底部20%位置、振幅&lt;7%。<br>
-P2：涨幅 −2%~+1.8%、量缩至昨日 0.45~0.55 倍、振幅主板&lt;4% / 创业板·科创板·北交所&lt;6%。<br>
-<b>已吸收/对照（v51）：</b>① 连续2日收盘跌破黄线、ST/*ST → B3 一票否决；② 前日回踩10日低点+昨J拐头 +5；③ 昨日强B2（实体&gt;45%且量&gt;前日1.4倍）+8；④ P1/P2 任一满足 +8，P2 可豁免“非小阳线封顶70”；⑤ 保留回测规则：小阳0~3% +25、20日均量缩量 +20、B2先行有效 +20、J 13~55 +15、周线位置等。`},
+    explain:`<div class="fx-h">一句话理解</div>
+<div class="fx-li">B3 是“昨天刚走出强势 B2 大阳线，今天缩量小阳/小十字或小幅回踩”的中继买点：<b>昨天强 + 今天缩量休整但没破支撑</b>。原公式允许两种今日形态（P1 或 P2），满足一种即可。</div>
+<div class="fx-h">先认识几个写法</div>
+<div class="fx-li"><code>REF(X,1)</code>=昨天，<code>REF(X,2)</code>=前天；<code>LLV(REF(C,2),10)</code> 是“截至前天，最近 10 天里的最低收盘价”。</div>
+<div class="fx-li"><b>白线/黄线</b>同 B1：黄线=大哥线，<code>UNDER_LINES</code> 表示今天和昨天连续两天收盘在黄线下方。</div>
+<div class="fx-li"><b>B2OK</b> 描述的是“昨天那根 K 线够不够强”；<b>B3OK</b> 描述的是“今天休整得健不健康”。</div>
+<div class="fx-h">原公式 5 块条件逐条翻译</div>
+<div class="fx-li"><b>① B1OK（前天见低 + 昨天 J 拐头）：</b><code>X1</code> 前天收盘价是截至前天近 10 日最低收盘价；<code>X3</code> 昨天 J &gt; 前天 J。合起来是“前天还在低位，昨天 J 开始向上”。<code>X2</code>（前天缩量到 10 日最低）在公式里被大括号注释掉了，不生效。</div>
+<div class="fx-li"><b>② B2OK（昨日的强势阳线）：</b><code>Y1</code> 昨天收盘 &gt; 昨天开盘（阳线）；<code>Y2</code> 昨天阳线实体 (C−O) 占全天振幅 (H−L) 的 45% 以上（不是长上影/长下影的小实体）；<code>Y3</code> 昨天成交量 &gt; 前天成交量的 1.4 倍。</div>
+<div class="fx-li"><b>③ B3_P1（今天：缩量小阳/十字星，低点不破支撑）：</b>今天 C&gt;O 且 C&gt;昨收×1.001（小涨阳线）；实体 (C−O)/(H−L) &lt;0.35（实体很小）；量在昨日的 0.25~1.2 倍之间（缩量但不至于没量）；今天涨跌幅绝对值 &lt;5%；今天最低价 &gt; 昨天开盘 + 昨天实体×20%（不跌破昨日阳线底部 20% 的位置）；今天振幅 &lt;7%。</div>
+<div class="fx-li"><b>④ B3_P2（今天：更明显的缩量回踩）：</b>今天收盘/昨收在 0.98~1.018 之间（涨幅 −2%~+1.8%）；成交量是昨日的 0.45~0.55 倍（接近半量）；振幅：创业板/科创板/北交所 &lt;6%，主板 &lt;4%。</div>
+<div class="fx-li"><b>⑤ 最终组合：</b><code>SIGB = B2OK AND (B3_P1 OR B3_P2)</code>，再加 <code>NOT(ST/*ST)</code> 和 <code>NOT(UNDER_LINES)</code>（今昨两天不连破黄线）。也就是说：原公式最终只要求“昨天强 B2 + 今天 P1/P2”，B1OK 虽然算了，但没有放进最后一行；应用把 B1OK 当作 +5 加分项，而不是硬门槛。</div>
+<div class="fx-ex"><b>举例：</b>昨天阳线开 10.00 收 10.50、最高 10.52 最低 10.00，实体占波幅 50/52≈96% &gt;45%，成交量是前天 1.8 倍 → B2OK 成立。今天开 10.46 收 10.52（涨 +0.2%），最高 10.60 最低 10.42，量是昨天 0.5 倍，低点 10.42 &gt; 10.00+0.50×20%=10.10，实体 6/18≈33% &lt;35%，振幅 1.7% &lt;7% → 同时满足 P1 和 P2，B3 信号成立。若今天放量涨 7%，或低点跌破 10.10，则 P1、P2 都不满足。</div>
+<div class="fx-h">应用里怎么吸收（v51）</div>
+<div class="fx-li">连续 2 日收盘跌破黄线或 ST/*ST → B3 一票否决；B1OK +5；昨日强 B2OK +8；今日 P1/P2 任一成立 +8，且 P2 可豁免“非 0~3% 小阳线封顶 70”。</div>
+<div class="fx-li">原公式没有直接要求 J&lt;55 或 J 区间，J 只用于 X3 拐头判断；应用保留回测出的 J 13~55 +15、小阳线 +25、20 日均量缩量 +20、B2 先行有效 +20、周线位置等评分。</div>
+<div class="fx-note"><b>参数提示：</b>代码里的 <code>IS30/IS688/ISBJ</code> 用来区分 20cm 板块（创业板 300 开头、科创板 688/689、北交所代码 8 开头），决定 P2 的振幅上限是 6% 还是 4%；<code>TAMP</code> 是当天振幅百分比。<code>Z6</code> 在 P1 里两档都写 7，所以 P1 统一要求振幅 &lt;7%。</div>`},
   needle:{title:'单针下30 原始选股公式',raw:`{执行多空线}
 ZXBX := EMA(EMA(C,10),10);
 ZXHX := (MA(C,14)+MA(C,28)+MA(C,57)+MA(C,114))/4;
@@ -650,9 +700,22 @@ UNDER_LINES := COUNT(C < ZXHX, 2) >= 2;
 短期:=100*(C-LLV(L,N1))/(HHV(C,N1)-LLV(L,N1));
 长期:=100*(C-LLV(L,N2))/(HHV(C,N2)-LLV(L,N2));
 严格单V:COUNT(长期>=70 AND 短期<=30,1)>=1 AND NOT(UNDER_LINES)  ;`,
-    explain:`<b>方案名：</b>单针下30（短期线跌到30以下，同时长期线≥70）。<br>
-<b>原公式条件：</b>短期线 = 100×(C−LLV(L,N1))/(HHV(C,N1)−LLV(L,N1))；长期线 = 100×(C−LLV(L,N2))/(HHV(C,N2)−LLV(L,N2))；严格单V = 长期≥70 且 短期≤30；连续2天收盘跌破黄线（大哥线）不要。<br>
-<b>已吸收/对照（v51）：</b>① 连续2日收盘跌破黄线 → 一票否决；② 严格单V（长期≥70且短期≤30）+5；③ 本页“知行洗盘”取 N1=3、N2=21（即单针下20/30口径），原公式的 N1/N2 按你的参数填写；④ 保留回测评分：均线多头、散户线≤20满分 / 20~30部分分、机构线≥80满分 / 70~80部分分、缩量、深V、周线白线；下跌趋势、机构线&lt;60、放量下跌继续否决。`},
+    explain:`<div class="fx-h">一句话理解</div>
+<div class="fx-li">“单针下30”抓的是<b>长期趋势还很强，但短期被一根急跌/下探打到恐慌区</b>的洗盘买点：长期线 ≥70（主力没走），短期线 ≤30（散户被吓走），像一根针插下去又拉回。名字里的“30”指短期线 ≤30，“单针下20”是更严格的版本。</div>
+<div class="fx-h">两个核心指标怎么算</div>
+<div class="fx-li"><b>短期线：</b><code>100*(C−LLV(L,N1))/(HHV(C,N1)−LLV(L,N1))</code>。它在 N1 天里量今天收盘的位置：从 N1 天最低价到 N1 天最高收盘价画一个区间，今天收盘越靠近底部，数值越小。原公式没写 N1/N2 的数值，这是公式看起来“不全”的原因；应用按知行洗盘取 <b>N1=3、N2=21</b>。粘到通达信时可在最前面补 <code>N1:=3; N2:=21;</code>（或你习惯的周期）。</div>
+<div class="fx-li"><b>长期线：</b><code>100*(C−LLV(L,N2))/(HHV(C,N2)−LLV(L,N2))</code>，同理看今天收盘在 N2（21）天区间里的位置；≥70 表示仍在长期区间上沿，趋势没有坏。</div>
+<div class="fx-li"><b>多空线：</b>白线 ZXBX=EMA(EMA(C,10),10)，黄线/大哥线 ZXHX=(MA14+MA28+MA57+MA114)/4。<code>UNDER_LINES</code> 是“今昨两天收盘都在黄线下方”。原公式虽然算了白线，但最终只用到黄线来排除破位。</div>
+<div class="fx-h">原公式逐条翻译</div>
+<div class="fx-li"><code>长期 &gt;= 70</code>：长期强势（机构/趋势还在）。</div>
+<div class="fx-li"><code>短期 &lt;= 30</code>：短期急跌到低位（散户恐慌）。</div>
+<div class="fx-li"><code>COUNT(长期&gt;=70 AND 短期&lt;=30, 1) &gt;= 1</code>：最近 1 根 K 线（也就是今天）满足这个组合；COUNT 的第二个参数是 1，不是看很多天。</div>
+<div class="fx-li"><code>AND NOT(UNDER_LINES)</code>：同时不能连续 2 天收在黄线下方，避免趋势已经破位还去抄底。</div>
+<div class="fx-ex"><b>举例：</b>某股 21 日区间最低 8 元、最高收盘 12 元，今天收 10.8 元 → 长期线 = (10.8−8)/(12−8)×100 = 70；再假设最近 3 日最低 10.2、最高收盘 11.4，今天收 10.8 → 短期线 = (10.8−10.2)/(11.4−10.2)×100 = 50，不符合；如果今天急跌收 10.5，短期线 = (10.5−10.2)/1.2×100 = 25 ≤30 → 长期≥70 且短期≤30，“严格单V”成立。</div>
+<div class="fx-h">应用里怎么吸收（v51）</div>
+<div class="fx-li">连续 2 日收盘跌破黄线 → 一票否决；严格单V（长期≥70 且短期≤30）+5。</div>
+<div class="fx-li">应用把散户线（短期）≤20 作为满分 25 分、20~30 给 15 分；机构线（长期）≥80 满分 25 分、70~80 给 10 分；机构线&lt;60、下跌趋势、放量下跌仍然否决。也就是说：原公式是“硬筛”，应用是“先否决，再打分”。</div>
+<div class="fx-note"><b>注意：</b>原公式的 HHV 用的是收盘价 <code>HHV(C,N)</code>，不是最高价 <code>HHV(H,N)</code>，应用照原口径计算；如果改成最高价，指标数值会略有不同。</div>`},
   brick:{title:'砖型图 原始选股公式',raw:`{副图指标 - 砖型图双周期胜率}
 {============= 砖型图核心 =============}
 VAR1A:=(HHV(HIGH,4)-CLOSE)/(HHV(HIGH,4)-LLV(LOW,4))*100-90;
@@ -687,9 +750,23 @@ UNDER_LINES := COUNT(C < ZXHX, 2) >= 2;
 LTVALUE := FINANCE(41) >= 8000000000;
 XUANGU:  J<55 AND NOT(UNDER_LINES) AND LTVALUE AND XG
 ;`,
-    explain:`<b>核心算法：</b>VAR1A=(HHV(H,4)−C)/(HHV(H,4)−LLV(L,4))×100−90；VAR2A=SMA(VAR1A,4,1)+100；VAR3A=(C−LLV(L,4))/(HHV(H,4)−LLV(L,4))×100；VAR4A=SMA(VAR3A,6,1)；VAR5A=SMA(VAR4A,6,1)+100；VAR6A=VAR5A−VAR2A；砖型图=IF(VAR6A&gt;4,VAR6A−4,0)。强红=今日变化&gt;昨日变化的 2/3；XG=绿转红且强红。<br>
-<b>原公式条件：</b>J&lt;55；连续2天跌破黄线（大哥线）不要；总市值≥80亿；当日出现 XG 信号。<br>
-<b>已吸收/对照（v51）：</b>① 未出现绿转强红 XG → 封顶 70 分；② J≥55 → 封顶 60 分；③ 流通市值&lt;80亿 → 封顶 75 分（原公式为总市值≥80亿，按流通市值近似）；④ 应用现行还要求今日收盘在黄线上方（比原公式“非连续2日跌破”更严），并保留放量、均线多头、周线白线加分与追高/下跌趋势等否决；⑤ 全市场扫描已排除 ST。`},
+    explain:`<div class="fx-h">一句话理解</div>
+<div class="fx-li">砖型图是一个把“收盘价在最近 4 天高低区间里的位置”平滑后做差的摆动指标。柱子由绿变红且红得够强（XG），代表短线动能由弱转强；本策略做这个转折后的超短反弹。</div>
+<div class="fx-h">VAR 公式逐条翻译</div>
+<div class="fx-li"><code>VAR1A=(HHV(H,4)−C)/(HHV(H,4)−LLV(L,4))*100−90</code>：把收盘价在 4 日高低区间中的位置反着算，收盘越接近 4 日最高，值越小（约 −90）；越接近最低，值越大（约 +10）。</div>
+<div class="fx-li"><code>VAR2A=SMA(VAR1A,4,1)+100</code>：把 VAR1A 做 4 日加权平滑再加 100。SMA(X,N,1) 是通达信加权平滑，越近的数据权重越大。</div>
+<div class="fx-li"><code>VAR3A=(C−LLV(L,4))/(HHV(H,4)−LLV(L,4))*100</code>：收盘价在 4 日区间中的正向位置（0~100），收盘越高值越大。</div>
+<div class="fx-li"><code>VAR4A=SMA(VAR3A,6,1)</code>、<code>VAR5A=SMA(VAR4A,6,1)+100</code>：对 VAR3A 连续做两次 6 日加权平滑并加 100。</div>
+<div class="fx-li"><code>VAR6A=VAR5A−VAR2A</code>；<code>砖型图=IF(VAR6A&gt;4, VAR6A−4, 0)</code>：两者相减得到多空差值，只有大于 4 的部分才保留，否则归零。砖型图上升=红砖，下降=绿砖，数值最小是 0。</div>
+<div class="fx-h">信号怎么判定</div>
+<div class="fx-li"><b>强红：</b><code>ABS(砖型图−REF(砖型图,1)) &gt; 2/3*ABS(REF(砖型图,1)−REF(砖型图,2))</code>，今天柱子变化幅度的绝对值，大于昨天变化幅度的 2/3。用“绝对值”是为了比较力度，最终方向还要靠 XG 判断为向上。</div>
+<div class="fx-li"><b>AA：</b><code>REF(砖型图,1) &lt; 砖型图</code>，今天比昨天高（红柱方向）。<b>CC：</b>昨天 AA=0、今天 AA=1，即“昨天不是上升、今天第一次转上升”，也就是绿转红。</div>
+<div class="fx-li"><b>XG：</b><code>CC&gt;0 AND 强红</code>，第一次翻红且力度够强。</div>
+<div class="fx-li"><b>最终选股：</b>J&lt;55、非连续 2 日收盘跌破黄线、总市值≥80 亿（FINANCE(41) ≥ 8,000,000,000 元），并且出现 XG。</div>
+<div class="fx-ex"><b>举例：</b>砖型图数值前天 5.0、昨天 4.0（昨天是下降，AA=0）、今天 6.0（今天 AA=1，CC 成立）；今天变化 |6−4|=2，昨天变化 |4−5|=1，2 &gt; 2/3×1，强红成立 → XG 触发。若今天只涨 0.4 到 4.4，0.4 不大于 0.667，力度不足，不出 XG。</div>
+<div class="fx-h">应用里怎么吸收（v51）</div>
+<div class="fx-li">未出现绿转强红 XG → 封顶 70 分；J≥55 → 封顶 60 分；流通市值&lt;80 亿 → 封顶 75 分（原公式总市值≥80 亿的近似）。</div>
+<div class="fx-li">应用要求今日收盘在黄线上方（比原公式“非连续 2 日跌破”更严格），并保留放量、均线多头、周线白线加分与追高/下跌趋势否决；ST 在扫描阶段已被排除。</div>`},
 };
 
 let curStratKey='b1';
@@ -722,7 +799,7 @@ function renderStratFormula(key){
   return `<div class="formula-card">
     <div class="formula-head">
       <h3>📐 ${f.title}</h3>
-      <span class="formula-sub">原公式 + 中文解释（已对照吸收进评分）</span>
+      <span class="formula-sub">原公式源码 + 通俗详细说明（已对照吸收进评分）</span>
       <button class="btn-ghost btn-sm formula-toggle" onclick="toggleStratFormula()">${hidden?'展开公式 ▼':'隐藏公式 ▲'}</button>
     </div>
     ${hidden?'':`<div class="formula-body">
@@ -742,9 +819,19 @@ function switchStrat(key, el){
 }
 
 function renderStrat(key){
+  const actions=document.querySelector('.strat-actions');
+  if(key==='lessons'){
+    curStratKey=key;
+    if(actions) actions.style.display='none';
+    const el=document.getElementById('strat-content');
+    el.innerHTML='<div class="strat-section"><div id="strat-lessons" class="strat-lessons"></div></div>';
+    if (typeof renderStratLessons === 'function') renderStratLessons();
+    return;
+  }
   const data=STRAT_DATA[key];
   if(!data) return;
   curStratKey=key;
+  if(actions) actions.style.display='';
   const el=document.getElementById('strat-content');
   el.innerHTML=`<div class="strat-section">
     <h2 style="color:${data.color}">${data.title}</h2>
@@ -758,7 +845,6 @@ function renderStrat(key){
         </table></div>`:''}
       </div>`).join('')}
   </div>`;
-  if (typeof renderStratLessons === 'function') renderStratLessons();
 }
 
 function stratTableLines(table){
@@ -936,7 +1022,7 @@ function exportStratImage(){
 
 // ===== 策略页补充按钮 =====
 document.getElementById('strat-tabs').innerHTML = [
-  ['b1','B1买点'],['b2','B2买点'],['b3','B3买点'],['brick','砖型图'],['needle','单针下20'],['breakout','主线突破'],
+  ['b1','B1买点'],['b2','B2买点'],['b3','B3买点'],['brick','砖型图'],['needle','单针下20'],['breakout','主线突破'],['lessons','经验教训回顾'],
 ].map(([k,t],i)=>`<button class="btn btn-sm strat-tab ${i===0?'btn-primary':'btn-ghost'}" data-s="${k}" onclick="switchStrat('${k}',this)">${t}</button>`).join('');
 renderStrat('b1');
 </script>
@@ -947,7 +1033,7 @@ renderStrat('b1');
 </div>
 <script>
 (function () {
-  var V = '51';
+  var V = '52';
   var errBox = document.getElementById('boot-err'), errMsg = document.getElementById('boot-err-msg');
   function bootFail(msg) { errMsg.textContent = msg; errBox.style.display = 'block'; }
   // 静态脚本加载器：网络抖动/缓存坏响应时自动换 URL 重试，全部失败才显示错误页
